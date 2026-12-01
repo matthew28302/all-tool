@@ -1,3 +1,50 @@
+/* =====================================================================
+   All-Tool — HỆ TOKEN DUY NHẤT (P2, 30/11/2026; theo hallmark / unslop /
+   design-system: 3 lớp primitive -> semantic -> component, 1 accent teal
+   #008080 + hổ phách #ea9a1e, font Be Vietnam Pro).
+   Mọi màu/font/radius trong file này đều đi qua token dưới đây. Lớp vá
+   `!important` cũ (ép accent thành xám #64748b, "nuke" nút chính thành nút
+   trắng) đã XÓA. `:root` token cũ ở giữa file đã gộp lên đây.
+   ===================================================================== */
+:root {
+    /* Primitive */
+    --color-teal-700: #006666;
+    --color-teal-600: #008080;
+    --color-teal-500: #009999;
+    --color-amber-600: #d18a12;
+    --color-amber-500: #ea9a1e;
+    --color-ink-900: #0f2138;
+    --color-ink-700: #334155;
+    --color-ink-500: #536981;
+    --color-ink-400: #64748b;
+    --color-line: #d5e0eb;
+    --color-line-strong: #bdccdb;
+    --color-bg: #edf4f8;
+    --color-surface: rgba(255, 255, 255, 0.94);
+    --color-surface-soft: #f5f9fc;
+    /* Semantic (giữ tên --ui-* để không vỡ các rule cũ) */
+    --ui-bg: var(--color-bg);
+    --ui-surface: var(--color-surface);
+    --ui-surface-soft: var(--color-surface-soft);
+    --ui-line: var(--color-line);
+    --ui-line-strong: var(--color-line-strong);
+    --ui-text: var(--color-ink-900);
+    --ui-text-sub: var(--color-ink-500);
+    --ui-accent: var(--color-teal-600);
+    --ui-accent-strong: var(--color-teal-700);
+    --ui-accent-soft: #d9f2f2;
+    --ui-accent-warm: var(--color-amber-500);
+    /* Component */
+    --ui-radius-sm: 8px;
+    --ui-radius-md: 16px;
+    --ui-radius-lg: 22px;
+    --ui-shadow-soft: 0 12px 30px rgba(15, 23, 42, 0.07);
+    --ui-shadow: 0 18px 40px rgba(15, 23, 42, 0.1);
+    --font-sans: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --tap-min: 44px;
+}
+
 /* AI mode buttons */
 .btn-mode {
     background: #f8fafc;
@@ -63,12 +110,10 @@
         .tab-nav::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
         
                 .nav-group-header {
-            font-size: 0.72rem;
-            font-weight: 800;
-            color: #94a3b8;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            padding: 16px 12px 6px;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--ui-text-sub);
+            padding: 20px 12px 6px;
             margin-top: 4px;
         }
         .nav-group-header:first-child { margin-top: 0; padding-top: 8px; }
@@ -87,7 +132,7 @@
             font-size: 0.95rem;
             font-weight: 600;
             cursor: pointer;
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: background-color, border-color, color, box-shadow, transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
             display: flex;
             align-items: center;
             justify-content: flex-start;
@@ -104,10 +149,10 @@
             transform: translateX(4px);
         }
         .tab-btn.active {
-            background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
-            color: #0284c7;
-            border-color: #bae6fd;
-            box-shadow: 0 4px 15px rgba(2, 132, 199, 0.15);
+            background: var(--ui-accent-soft);
+            color: var(--ui-accent-strong);
+            border-color: #bfe3e3;
+            box-shadow: none;
         }
         .tab-btn .icon { font-size: 1.2rem; }
         
@@ -150,7 +195,7 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            transition: all 0.2s;
+            transition: background-color, border-color, color, box-shadow, transform 0.2s;
         }
         .btn-danger:hover {
             background: #dc2626;
@@ -175,15 +220,15 @@
             font-size: 0.88rem;
             font-weight: 700;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: background-color, border-color, color, box-shadow, transform 0.2s ease;
         }
         .history-source-btn:hover {
             background: #e2e8f0;
         }
         .history-source-btn.active {
-            background: #0ea5e9;
+            background: var(--ui-accent);
             color: #fff;
-            border-color: #0ea5e9;
+            border-color: var(--ui-accent);
         }
         .history-source-panels {
             display: block;
@@ -220,6 +265,14 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+        /* L3 (01/12): ô Updated dài nhất trong 4 ô summary — cho xuống
+           2 dòng thay vì cắt '…' khi hẹp/zoom 100%. */
+        #historySummaryUpdated {
+            white-space: normal;
+            overflow: visible;
+            text-overflow: clip;
+            overflow-wrap: anywhere;
         }
         .history-summary-value.success {
             color: #16a34a;
@@ -755,7 +808,7 @@
         
         /* DNS Checker Styles */
         .dns-header { text-align: center; padding: 20px 0 30px; }
-        .dns-header h2 { font-size: 1.8rem; color: #0ea5e9; margin-bottom: 8px; }
+        .dns-header h2 { font-size: 1.8rem; color: var(--ui-accent-strong); margin-bottom: 8px; }
         .dns-header p { color: #64748b; }
         
         .search-box {
@@ -775,7 +828,7 @@
             font-size: 1rem;
             transition: border-color 0.2s;
         }
-        .search-input:focus { outline: none; border-color: #0ea5e9; }
+        .search-input:focus { outline: none; border-color: var(--ui-accent); }
         .search-input::placeholder { color: #94a3b8; }
         
         .btn {
@@ -785,10 +838,10 @@
             font-weight: 600;
             cursor: pointer;
             font-size: 0.95rem;
-            transition: all 0.2s;
+            transition: background-color, border-color, color, box-shadow, transform 0.2s;
         }
-        .btn-primary { background: #0ea5e9; color: white; }
-        .btn-primary:hover { background: #0284c7; }
+        .btn-primary { background: var(--ui-accent); color: white; }
+        .btn-primary:hover { background: var(--ui-accent-strong); }
         .btn-secondary { background: #f1f5f9; color: #64748b; border: 2px solid #e2e8f0; }
         .btn-secondary:hover { background: #e2e8f0; }
         .btn-success { background: #10b981; color: white; }
@@ -803,7 +856,7 @@
             padding: 8px 16px; background: #ffffff; border-radius: 99px;
             cursor: pointer; font-size: 0.88rem; font-weight: 700;
             color: #64748b; border: 2px solid #e2e8f0; 
-            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: background-color, border-color, color, box-shadow, transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
             box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
         }
         .record-types label input[type="checkbox"] {
@@ -884,7 +937,7 @@
         
         .loading { display: none; text-align: center; padding: 60px 20px; }
         .loading.show { display: block; }
-        .spinner { width: 50px; height: 50px; border: 4px solid #e2e8f0; border-top-color: #0ea5e9; border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 20px; }
+        .spinner { width: 50px; height: 50px; border: 4px solid #e2e8f0; border-top-color: var(--ui-accent); border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 20px; }
         .loading p { color: #64748b; }
         @keyframes spin { to { transform: rotate(360deg); } }
         .results-container { display: none; }
@@ -970,8 +1023,8 @@
         }
         .dns-input:focus {
             outline: none;
-            border-color: #0ea5e9;
-            box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.12);
+            border-color: var(--ui-accent);
+            box-shadow: 0 0 0 4px rgba(0, 128, 128, 0.14);
         }
         .dns-input::placeholder { color: #94a3b8; }
         .dns-actions {
@@ -1022,7 +1075,7 @@
             text-align: right;
             overflow-wrap: anywhere;
         }
-        .dns-stat-value.accent { color: #0ea5e9; }
+        .dns-stat-value.accent { color: var(--ui-accent-strong); }
         .dns-stat-value.success { color: #16a34a; }
         .dns-stat-value.warning { color: #d97706; }
         .dns-stat-value.error { color: #dc2626; }
@@ -1075,8 +1128,8 @@
         }
         .bulk-input:focus {
             outline: none;
-            border-color: #0ea5e9;
-            box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.12);
+            border-color: var(--ui-accent);
+            box-shadow: 0 0 0 4px rgba(0, 128, 128, 0.14);
         }
         .bulk-input::placeholder { color: #94a3b8; }
         .bulk-table {
@@ -1393,7 +1446,7 @@
         
         /* SSL Tool Styles */
         .ssl-header { text-align: center; padding: 20px 0 30px; }
-        .ssl-header h2 { font-size: 1.8rem; color: #8b5cf6; margin-bottom: 8px; }
+        .ssl-header h2 { font-size: 1.8rem; color: var(--ui-accent-strong); margin-bottom: 8px; }
         .ssl-header p { color: #64748b; }
 
         .ssl-shell { display: grid; gap: 16px; }
@@ -1410,7 +1463,7 @@
             text-align: left;
             cursor: pointer;
             transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-            box-shadow: 0 10px 24px rgba(139, 92, 246, 0.08);
+            box-shadow: 0 10px 24px rgba(0, 128, 128, 0.08);
             min-height: 132px;
             display: grid;
             gap: 10px;
@@ -1418,7 +1471,7 @@
         .ssl-choice-card:hover {
             transform: translateY(-2px);
             border-color: #c084fc;
-            box-shadow: 0 14px 30px rgba(139, 92, 246, 0.12);
+            box-shadow: 0 14px 30px rgba(0, 128, 128, 0.12);
         }
         .ssl-choice-icon {
             width: 42px;
@@ -1469,7 +1522,7 @@
             gap: 8px;
             padding: 8px 12px;
             border-radius: 999px;
-            background: #f5f3ff;
+            background: var(--ui-accent-soft);
             border: 1px solid #ddd6fe;
             color: #6d28d9;
             font-size: 0.85rem;
@@ -1498,7 +1551,7 @@
             border: 1px solid #ddd6fe;
             border-radius: 16px;
             padding: 18px;
-            box-shadow: 0 10px 24px rgba(139, 92, 246, 0.06);
+            box-shadow: 0 10px 24px rgba(0, 128, 128, 0.06);
         }
         .ssl-mode-card h3 {
             display: flex;
@@ -1520,7 +1573,7 @@
             width: 100%;
             min-height: 260px;
             padding: 14px;
-            border: 1px solid #c4b5fd;
+            border: 1px solid var(--ui-line);
             border-radius: 16px;
             background: #fff;
             color: #1e293b;
@@ -1532,8 +1585,8 @@
         }
         .ssl-paste-input:focus {
             outline: none;
-            border-color: #8b5cf6;
-            box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.12);
+            border-color: var(--ui-accent);
+            box-shadow: 0 0 0 4px rgba(0, 128, 128, 0.12);
         }
         .ssl-paste-input::placeholder { color: #94a3b8; }
         .ssl-paste-help {
@@ -1577,12 +1630,12 @@
         }
         
         .upload-area {
-            border: 2px dashed #8b5cf6;
+            border: 2px dashed var(--ui-accent);
             border-radius: 12px;
             padding: 40px;
             text-align: center;
             cursor: pointer;
-            transition: all 0.3s;
+            transition: background-color, border-color, color, box-shadow, transform 0.3s;
             margin-bottom: 20px;
             background: #faf5ff;
         }
@@ -1624,8 +1677,8 @@
 
         .ssl-quick-float { position: fixed; right: 26px; top: 50%; transform: translateY(-50%); z-index: 900; margin: 0; }
         .ssl-quick-float.is-hidden { display: none; }
-        .ssl-quick-float .btn { background: #ffffff; box-shadow: 0 12px 28px rgba(139, 92, 246, 0.28); border-color: #c4b5fd; font-weight: 700; white-space: nowrap; }
-        .ssl-quick-float .btn:hover { background: #f5f3ff; border-color: #8b5cf6; }
+        .ssl-quick-float .btn { background: #ffffff; box-shadow: 0 12px 28px rgba(0, 128, 128, 0.18); border-color: var(--ui-line); font-weight: 700; white-space: nowrap; }
+        .ssl-quick-float .btn:hover { background: var(--ui-accent-soft); border-color: var(--ui-accent); }
         @media (max-width: 768px) {
             .ssl-quick-float { right: 12px; }
         }
@@ -1637,11 +1690,11 @@
         .ssl-quick-subtitle { font-size: 0.82rem; color: #64748b; margin-top: 4px; word-break: break-all; }
         .ssl-quick-close { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px; width: 34px; height: 34px; cursor: pointer; font-size: 1rem; color: #475569; flex-shrink: 0; }
         .ssl-quick-close:hover { background: #e2e8f0; }
-        .ssl-quick-search { margin: 12px 18px 8px; padding: 11px 14px; border: 1px solid #c4b5fd; border-radius: 12px; font-size: 0.92rem; color: #1e293b; background: #fff; }
-        .ssl-quick-search:focus { outline: none; border-color: #8b5cf6; box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.12); }
+        .ssl-quick-search { margin: 12px 18px 8px; padding: 11px 14px; border: 1px solid var(--ui-line); border-radius: 12px; font-size: 0.92rem; color: #1e293b; background: #fff; }
+        .ssl-quick-search:focus { outline: none; border-color: var(--ui-accent); box-shadow: 0 0 0 4px rgba(0, 128, 128, 0.14); }
         .ssl-quick-list { padding: 8px 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
         .ssl-quick-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 11px 13px; background: #f8fafc; cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease; text-align: left; width: 100%; font-size: 0.9rem; color: #1e293b; }
-        .ssl-quick-item:hover { border-color: #8b5cf6; background: #f5f3ff; transform: translateY(-1px); }
+        .ssl-quick-item:hover { border-color: var(--ui-accent); background: var(--ui-accent-soft); transform: translateY(-1px); }
         .ssl-quick-item:disabled { opacity: 0.6; cursor: wait; transform: none; }
         .ssl-quick-item-name { font-weight: 700; word-break: break-all; }
         .ssl-quick-item-meta { font-size: 0.78rem; color: #64748b; margin-top: 3px; }
@@ -1738,7 +1791,7 @@
             font-size: 0.88rem;
             font-weight: 700;
             cursor: pointer;
-            transition: all 0.2s;
+            transition: background-color, border-color, color, box-shadow, transform 0.2s;
         }
         .ssldecoder-mode-btn:hover {
             border-color: #ec4899;
@@ -1815,7 +1868,7 @@
             font-weight: 600;
             color: #94a3b8;
             border-right: 1px solid #e2e8f0;
-            transition: all 0.3s;
+            transition: background-color, border-color, color, box-shadow, transform 0.3s;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -1873,7 +1926,7 @@
             flex: 1; padding: 12px; border: 2px solid #e2e8f0;
             border-radius: 10px; background: #fff; cursor: pointer;
             text-align: center; font-weight: 600; color: #64748b;
-            transition: all 0.2s; font-size: 0.9rem;
+            transition: background-color, border-color, color, box-shadow, transform 0.2s; font-size: 0.9rem;
         }
         .challenge-type-btn:hover { border-color: #22c55e; }
         .challenge-type-btn.selected { border-color: #22c55e; background: #f0fdf4; color: #16a34a; }
@@ -1931,7 +1984,7 @@
             font-size: 0.75rem;
             cursor: pointer;
             color: #64748b;
-            transition: all 0.2s;
+            transition: background-color, border-color, color, box-shadow, transform 0.2s;
             white-space: nowrap;
         }
         .copy-btn-small:hover { background: #e0f2fe; border-color: #0ea5e9; color: #0ea5e9; }
@@ -2017,7 +2070,7 @@
             border-radius: 4px;
             font-size: 0.76rem;
             cursor: pointer;
-            transition: all 0.15s ease;
+            transition: background-color, border-color, color, box-shadow, transform 0.15s ease;
             font-family: inherit;
         }
         .terminal-btn:hover {
@@ -2219,23 +2272,7 @@
         .freessl-storage-backdrop.show { display: block; }
 
         /* ========== Refined UX/UI Theme (visual only, no flow changes) ========== */
-        :root {
-            --ui-bg: #edf4f8;
-            --ui-surface: rgba(255, 255, 255, 0.94);
-            --ui-surface-soft: #f5f9fc;
-            --ui-line: #d5e0eb;
-            --ui-line-strong: #bdccdb;
-            --ui-text: #0f2138;
-            --ui-text-sub: #536981;
-            --ui-accent: #008080;
-            --ui-accent-strong: #006666;
-            --ui-accent-soft: #d9f2f2;
-            --ui-accent-warm: #ea9a1e;
-            --ui-radius-lg: 22px;
-            --ui-radius-md: 16px;
-            --ui-shadow-soft: 0 12px 30px rgba(15, 23, 42, 0.07);
-            --ui-shadow: 0 18px 40px rgba(15, 23, 42, 0.1);
-        }
+        /* Token đã gộp vào :root duy nhất ở đầu file (xem đầu style.css). */
 
         html { font-size: 16px; }
 
@@ -2430,7 +2467,7 @@
             color: #64748b;
             background: transparent;
             cursor: pointer;
-            transition: all 0.25s ease;
+            transition: background-color, border-color, color, box-shadow, transform 0.25s ease;
         }
         .dns-view-btn:hover { color: #0f172a; }
         .dns-view-btn.active {
@@ -2478,7 +2515,7 @@
             font-family: inherit;
             border: 1px solid transparent;
             box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
-            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: background-color, border-color, color, box-shadow, transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
             padding: 12px 20px;
             border-radius: 12px;
             font-weight: 700;
@@ -2496,15 +2533,15 @@
             box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
             transform: translateY(1px);
         }
-        .btn-primary { 
-            background: linear-gradient(135deg, var(--ui-accent) 0%, var(--ui-accent-strong) 100%); 
+        .btn-primary {
+            background: var(--ui-accent);
             color: #fff;
             border: none;
-            box-shadow: 0 6px 16px rgba(0, 128, 128, 0.2);
+            box-shadow: 0 6px 16px rgba(0, 128, 128, 0.18);
         }
-        .btn-primary:hover { 
-            background: linear-gradient(135deg, #009999 0%, var(--ui-accent) 100%); 
-            box-shadow: 0 10px 24px rgba(0, 128, 128, 0.3);
+        .btn-primary:hover {
+            background: var(--ui-accent-strong);
+            box-shadow: 0 8px 20px rgba(0, 128, 128, 0.22);
             color: #fff;
         }
         .btn-secondary {
@@ -2627,14 +2664,6 @@
             color: var(--ui-text-sub);
         }
 
-        #tab-sslcheck .btn.btn-primary,
-        #tab-hostcheck .btn.btn-primary {
-            background: var(--ui-accent) !important;
-        }
-        #tab-sslcheck .btn.btn-primary:hover,
-        #tab-hostcheck .btn.btn-primary:hover {
-            background: var(--ui-accent-strong) !important;
-        }
         #sslLoading .spinner,
         #hostLoading .spinner {
             border-top-color: var(--ui-accent) !important;
@@ -2884,7 +2913,7 @@
             border: 1px solid transparent;
             background: transparent;
             color: #475569;
-            transition: all 220ms ease;
+            transition: background-color, border-color, color, box-shadow, transform 220ms ease;
         }
         .tab-btn::before {
             content: "";
@@ -2896,7 +2925,7 @@
             height: 22px;
             border-radius: 999px;
             background: transparent;
-            transition: all 220ms ease;
+            transition: background-color, border-color, color, box-shadow, transform 220ms ease;
         }
         .tab-btn:hover {
             background: rgba(13, 148, 136, 0.06);
@@ -3073,12 +3102,12 @@
             padding: 11px 16px;
         }
         .btn-primary {
-            background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%);
-            box-shadow: 0 12px 24px rgba(13, 148, 136, 0.15);
+            background: var(--ui-accent);
+            box-shadow: 0 6px 16px rgba(0, 128, 128, 0.18);
         }
         .btn-primary:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 14px 28px rgba(13, 148, 136, 0.2);
+            background: var(--ui-accent-strong);
+            box-shadow: 0 8px 20px rgba(0, 128, 128, 0.22);
         }
         .btn-secondary {
             background: rgba(255,255,255,0.94);
@@ -3122,42 +3151,44 @@
         }
 
         @media (max-width: 980px) {
+            /* P2: bỏ dải tab cuộn ngang (11 nút x 138px) — điện thoại chọn tab
+               bằng <select> native (.tab-select), nút tab desktop được ẩn. */
             .container {
-                width: calc(100% - 22px);
-                padding: 14px 0 22px;
+                width: 100%;
+                height: auto;
+                min-height: 100vh;
+                overflow: visible;
+                padding: 12px 12px 24px;
                 flex-direction: column;
-                gap: 16px;
+                gap: 12px;
+            }
+            .main-content-area {
+                height: auto;
+                overflow: visible;
             }
             .tab-nav {
                 display: flex;
-                flex-direction: row;
+                flex-direction: column;
                 height: auto;
                 width: 100%;
                 position: relative;
                 top: 0;
                 max-height: none;
-                flex-wrap: nowrap;
-                gap: 8px;
-                justify-content: flex-start;
-                overflow-x: auto;
-                overflow-y: hidden;
+                gap: 10px;
+                padding: 16px 14px;
+                overflow: visible;
             }
-            
             .nav-group-header, .nav-divider {
                 display: none;
             }
             .tab-btn {
-                flex: 0 0 auto;
-                min-width: 138px;
-                max-width: none;
-                padding: 10px 12px;
-                font-size: 0.86rem;
-                justify-content: center;
+                display: none;
             }
-            .tab-btn:hover {
-                transform: none; /* disable horizontal shift on mobile */
+            /* Specificity cao hơn rule .tab-select ở cuối file để thắng khi media khớp */
+            .tab-nav .tab-select {
+                display: block;
             }
-            .tab-content { padding: 16px; }
+            .tab-content { padding: 16px; margin: 0; overflow: visible; }
             .freessl-toolbar-row { align-items: stretch; }
             .freessl-toolbar-actions { width: 100%; }
             .freessl-toolbar-actions .btn { width: 100%; }
@@ -3221,185 +3252,6 @@
         
     
 
-\n
-
-/* --- NEW UNIFIED B&W UI STYLE (APPENDED) --- */
-
-/* 1. Sleek, colorless, transparent buttons */
-.btn, .btn-primary, .btn-secondary, .btn-success, .btn-danger, .btn-info, .btn-warning {
-    background: #ffffff !important;
-    color: #475569 !important; /* slate-600 */
-    border: 1px solid #cbd5e1 !important; /* slate-300 */
-    box-shadow: 0 1px 2px rgba(15,23,42,0.02) !important;
-    transition: all 0.2s ease !important;
-    padding: 8px 16px !important;
-    font-size: 0.9rem !important;
-    font-weight: 500 !important;
-    border-radius: 8px !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    gap: 6px !important;
-}
-.btn:hover, .btn-primary:hover, .btn-secondary:hover, .btn-success:hover, .btn-danger:hover, .btn-info:hover, .btn-warning:hover {
-    background: #f1f5f9 !important; /* slate-100 */
-    color: #0f172a !important; /* slate-900 */
-    border-color: #94a3b8 !important; /* slate-400 */
-}
-.btn:active, .btn-primary:active, .btn-secondary:active, .btn-success:active, .btn-danger:active, .btn-info:active, .btn-warning:active {
-    background: #e2e8f0 !important; /* slate-200 */
-    transform: translateY(0) !important;
-}
-
-/* 2. Record types checkboxes (A, AAAA, CNAME) */
-.record-types label {
-    min-height: unset !important;
-    padding: 6px 12px !important;
-    border-radius: 6px !important;
-    background: transparent !important;
-    border: 1px solid #cbd5e1 !important;
-    box-shadow: none !important;
-    color: #475569 !important;
-    font-size: 0.85rem !important;
-    font-weight: 500 !important;
-    gap: 6px !important;
-    transition: all 0.2s ease !important;
-    display: inline-flex !important;
-    align-items: center !important;
-}
-.record-types label:hover {
-    background: #f1f5f9 !important;
-    border-color: #94a3b8 !important;
-    color: #0f172a !important;
-}
-.record-types label.checked,
-.record-types label:has(input:checked) {
-    background: transparent !important;
-    border-color: rgba(13, 148, 136, 0.22) !important;
-    color: #0f766e !important;
-    box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.18) inset !important;
-}
-.record-types label.checked span,
-.record-types label:has(input:checked) span,
-.record-types label input:checked + span {
-    color: #0f766e !important;
-}
-.record-types label input[type="checkbox"] {
-    accent-color: #0f766e !important;
-    width: 14px !important;
-    height: 14px !important;
-    margin: 0 !important;
-}
-
-/* 3. Detail/Basic toggle buttons */
-.dns-view-btn, .history-source-btn, .challenge-type-btn, .copy-btn-small {
-    background: transparent !important;
-    color: #64748b !important;
-    border: 1px solid transparent !important;
-    border-radius: 6px !important;
-    padding: 6px 12px !important;
-    box-shadow: none !important;
-}
-.dns-view-btn:hover, .history-source-btn:hover, .challenge-type-btn:hover, .copy-btn-small:hover {
-    background: #f1f5f9 !important;
-    color: #0f172a !important;
-    border-color: #cbd5e1 !important;
-}
-.dns-view-btn.active, .history-source-btn.active, .challenge-type-btn.selected {
-    background: linear-gradient(135deg, rgba(13, 148, 136, 0.13), rgba(8, 145, 178, 0.1)) !important;
-    color: #0f766e !important;
-    border: 1px solid rgba(13, 148, 136, 0.22) !important;
-    box-shadow: 0 10px 24px rgba(13, 148, 136, 0.15) !important;
-}
-.dns-view-btn.active:hover {
-    background: linear-gradient(135deg, rgba(13, 148, 136, 0.16), rgba(8, 145, 178, 0.12)) !important;
-    border-color: rgba(13, 148, 136, 0.3) !important;
-}
-
-.dns-view-switch {
-    background: rgba(241, 245, 249, 0.5) !important;
-    border: 1px solid #e2e8f0 !important;
-    border-radius: 8px !important;
-    padding: 4px !important;
-}
-
-/* 4. Icon-only buttons perfectly square */
-.dns-actions .btn, .search-row .btn {
-    background: #ffffff !important;
-    padding: 0 !important;
-    width: 44px !important; 
-    height: 44px !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    font-size: 1.1rem !important;
-}
-
-/* 5. Specific overrides for any green/red icon boxes */
-.dnssec-status.enabled .dnssec-icon, 
-.dnssec-state.enabled .dnssec-state-icon,
-.dnssec-status.disabled .dnssec-icon, 
-.dnssec-state.disabled .dnssec-state-icon {
-    background: transparent !important;
-    color: #475569 !important;
-    border: 1px solid #cbd5e1 !important;
-}
-
-/* Remove gradient colors entirely */
-:root {
-    --ui-accent: #64748b !important;
-    --ui-accent-strong: #475569 !important;
-}
-
-
-/* 6. Nuke the high specificity ID rules that made Host Check and SSL Check grey */
-#tab-sslcheck .btn.btn-primary, #tab-hostcheck .btn.btn-primary { background: #ffffff !important; color: #475569 !important; border: 1px solid #cbd5e1 !important; }
-#tab-sslcheck .btn.btn-primary:hover, #tab-hostcheck .btn.btn-primary:hover { background: #f1f5f9 !important; color: #0f172a !important; border-color: #94a3b8 !important; }
-
-/* 7. AI Chat Specific Resets */
-
-/* Unified button hover + active effect like sidebar tabs */
-button,
-.btn,
-.dns-view-btn,
-.ssldecoder-mode-btn,
-.ssl-choice-card,
-.challenge-type-btn,
-.copy-btn-small,
-.history-source-btn,
-.dns-actions .btn,
-.search-row .btn {
-    transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease !important;
-}
-
-button:hover,
-.btn:hover,
-.dns-view-btn:hover,
-.ssldecoder-mode-btn:hover,
-.ssl-choice-card:hover,
-.challenge-type-btn:hover,
-.copy-btn-small:hover,
-.history-source-btn:hover,
-.dns-actions .btn:hover,
-.search-row .btn:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12) !important;
-}
-
-button:active,
-.btn:active,
-.dns-view-btn:active,
-.ssldecoder-mode-btn:active,
-.ssl-choice-card:active,
-.challenge-type-btn:active,
-.copy-btn-small:active,
-.history-source-btn:active,
-.dns-actions .btn:active,
-.search-row .btn:active {
-    transform: translateY(1px);
-    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08) !important;
-}
-
 /* ==== Hiệu năng: tắt các hiệu ứng gây lag khi cuộn/chuyển tab ====
    - backdrop-filter blur diện rộng: tốn GPU mỗi frame
    - background-attachment: fixed: Chromium repaint nền khi cuộn
@@ -3451,4 +3303,96 @@ button:hover,
    giữ nguyên giao diện (độ chênh 5% không phân biệt được bằng mắt). */
 .tab-content {
     background: #ffffff;
+}
+
+/* =====================================================================
+   P2 (30/11/2026) — bản sắc All-Tool + responsive điện thoại.
+   Brand: ô vuông teal + icon Lucide "network" + wordmark All-Tool, vạch
+   nhấn 2 đoạn teal/hổ phách (signature moment, gọn nhẹ, không gradient).
+   ===================================================================== */
+html, body { overflow-x: clip; }
+
+.visually-hidden {
+    position: absolute;
+    width: 1px; height: 1px;
+    padding: 0; margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 2px;
+}
+
+/* --- Brand (sidebar) --- */
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 6px 12px;
+}
+.brand-mark {
+    flex-shrink: 0;
+    width: 40px; height: 40px;
+    border-radius: 12px;
+    background: var(--ui-accent);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.brand-mark .icon { font-size: 1.35rem; }
+.brand-mark svg { width: 22px; height: 22px; }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.brand-name { font-size: 1.25rem; font-weight: 800; color: var(--ui-text); letter-spacing: -0.01em; }
+.brand-name .brand-dot { color: var(--ui-accent-warm); }
+.brand-tag { font-size: 0.78rem; font-weight: 500; color: var(--ui-text-sub); }
+.brand-rule { display: flex; height: 3px; border-radius: 2px; overflow: hidden; margin: 0 6px 4px; }
+.brand-rule .brand-rule-teal { flex: 7 1 0; background: var(--ui-accent); }
+.brand-rule .brand-rule-amber { flex: 3 1 0; background: var(--ui-accent-warm); }
+
+/* --- Mobile tab picker: <select> native, ẩn trên desktop --- */
+.tab-select {
+    display: none;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--ui-text);
+    background: #fff;
+    border: 1px solid var(--ui-line-strong);
+    border-radius: 12px;
+    cursor: pointer;
+}
+
+/* --- Responsive: nút đủ lớn cho ngón tay, chữ không tràn --- */
+@media (max-width: 980px) {
+    .btn { min-height: var(--tap-min); }
+    .dns-view-btn, .history-source-btn, .challenge-type-btn,
+    .ssldecoder-mode-btn, .copy-btn-small { min-height: 36px; }
+    .tab-select, .dns-input, .search-input, .freessl-input,
+    .bulk-input, input[type="text"], select, textarea { font-size: 16px; }
+    .dns-search-row, .search-row { flex-wrap: wrap; }
+    .dns-input, .search-input { min-width: 0; flex: 1 1 200px; }
+    .dns-actions { width: 100%; }
+    .dns-actions .btn { flex: 1 1 auto; }
+    .tab-content, .results-container { min-width: 0; }
+    .results-container { overflow-x: auto; }
+    pre, code, textarea { max-width: 100%; }
+    .dns-hero, .ssl-info-grid, .host-info-grid { grid-template-columns: minmax(0, 1fr); }
+    .ssl-choice-grid { grid-template-columns: minmax(0, 1fr); }
+    .cert-date-grid { grid-template-columns: minmax(0, 1fr); }
+    .freessl-challenge-list, .freessl-terminal, .ssl-quick-list { overflow-x: auto; }
+}
+@media (max-width: 480px) {
+    .tab-content { padding: 14px; border-radius: 14px; }
+    .dns-panel-title { font-size: 1.3rem; }
+    #dnsRecords.compact-view .dns-resolver-grid { grid-template-columns: minmax(0, 1fr); }
+    .record-types { gap: 6px; }
+    .freessl-toolbar-actions .btn, .freessl-action-row .btn { width: 100%; }
 }

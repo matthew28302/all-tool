@@ -54,7 +54,7 @@
 <div class="mailtest-field">
 <label class="field-label" for="mailTestSmtpTo">To</label>
 <div class="mailtest-to-row">
-<input autocomplete="off" class="dns-input" id="mailTestSmtpTo" inputmode="email" oninput="mailTestSyncTo()" spellcheck="false" type="text" value="email.kietvu@gmail.com"/>
+<input autocomplete="off" class="dns-input" id="mailTestSmtpTo" inputmode="email" oninput="mailTestSyncTo()" spellcheck="false" type="text" value="" placeholder="vd: ten@domain.com"/>
 <button class="btn btn-secondary btn-compact" data-mode="default" id="mailTestUseUsernameBtn" onclick="mailTestUseUsernameAsTo()" type="button">Dùng username</button>
 </div>
 </div>
@@ -108,7 +108,7 @@
 </div>
 <div class="mailtest-actions">
 <button class="btn btn-primary" id="mailTestBtn" type="submit"><span class="icon" data-lucide="mail-check"></span> Test kết nối</button>
-<button class="btn btn-secondary" onclick="mailTestReset()" type="button">🧹 Reset</button>
+<button class="btn btn-secondary" onclick="mailTestReset()" type="button"><span class="icon" data-lucide="eraser"></span> Reset</button>
 </div>
 <div class="message mailtest-message" id="mailTestMessage"></div>
 </form>

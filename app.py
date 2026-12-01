@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 logging.getLogger('urllib3').setLevel(logging.WARNING)
 
 from flask import Flask, render_template, request, jsonify, Response, abort, json as flask_json, make_response, send_file, stream_with_context
+from werkzeug.exceptions import RequestEntityTooLarge
 import os
 import subprocess
 import shutil
@@ -19,14 +20,15 @@ import uuid
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, rsa
 from cryptography.x509.oid import NameOID
 from flask_cors import CORS
 import dns.resolver
+import dns.exception
 import dns.rdatatype
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, TimeoutError as FuturesTimeoutError
 import threading
 import functools
 import ssl
@@ -43,6 +45,8 @@ import re
 import json
 import time
 import hashlib
+import hmac
+from collections import deque
 import base64
 from urllib.parse import urlparse, quote
 from dataclasses import asdict
@@ -55,12 +59,158 @@ import acme.messages
 from acme import client as acme_client, messages as acme_messages
 
 app = Flask(__name__, static_folder=None)
-# CORS: mặc định mở như cũ; giới hạn bằng env CORS_ORIGINS="https://a.com,https://b.com"
-_cors_config = os.environ.get('CORS_ORIGINS', '*')
-if _cors_config.strip() == '*':
-    CORS(app)
-else:
-    CORS(app, origins=[o.strip() for o in _cors_config.split(',') if o.strip()])
+# CORS: mặc định SAME-ORIGIN (không bật CORS) — trình duyệt khác origin sẽ bị
+# chặn. Chỉ mở khi chủ sở hữu đặt env, vd:
+#   CORS_ORIGINS="https://a.com,https://b.com"  -> chỉ 2 origin đó
+#   CORS_ORIGINS="*"                             -> mở hết (chỉ dùng khi cố ý)
+_cors_config = os.environ.get('CORS_ORIGINS')
+if _cors_config is not None and _cors_config.strip():
+    if _cors_config.strip() == '*':
+        CORS(app)
+    else:
+        CORS(app, origins=[o.strip() for o in _cors_config.split(',') if o.strip()])
+# (Không đặt CORS_ORIGINS = không gọi CORS(app): same-origin, an toàn mặc định.)
+
+# =====================================================================
+# BẢO MẬT API (nhóm P0, 30/11/2026) — auth token + IP allowlist +
+# rate-limit sliding-window in-memory + giới hạn kích thước upload.
+# Áp dụng cho MỌI /api/* qua @app.before_request (kể cả route thêm sau).
+# / , /ping và /static/* KHÔNG bị khóa (trang web + health-check vẫn mở).
+#
+# Hành vi khi env CHƯA đặt (mặc định): app chạy như cũ, KHÔNG yêu cầu
+# token — để chủ sở hữu dùng local không bị khóa ngoài. Khi deploy cho
+# người khác dùng / mở ra mạng, BẮT BUỘC đặt ALLTOOL_API_TOKEN.
+#   ALLTOOL_API_TOKEN=<token dài ngẫu nhiên>   -> mọi /api/* yêu cầu
+#       header "X-API-Token: <token>" (so sánh constant-time). Sai/thiếu
+#       token -> 401. Token KHÔNG bao giờ được log.
+#   ALLTOOL_API_ALLOW_IPS="127.0.0.1,::1,192.168.1.0/24"
+#       -> chỉ các IP/CIDR này được gọi /api/*, IP khác -> 403. Không đặt
+#       thì không giới hạn IP. Nên đặt kèm token khi mở ra LAN/mạng.
+#   ALLTOOL_RATE_LIMIT_PER_MINUTE=60            (mặc định 60 req/phút/IP)
+#   ALLTOOL_RATE_LIMIT_SENSITIVE_PER_MINUTE=10  (mặc định 10 req/phút/IP
+#       cho /api/mail-test và /api/ssl-free/* — gửi mail/cấp cert thật)
+#   ALLTOOL_MAX_UPLOAD_MB=50                   (mặc định 50 MB; vượt -> 413)
+# Lưu ý: rate-limit lưu trong RAM của 1 process; nếu chạy nhiều process
+# (nhiều worker) thì giới hạn nhân lên theo số process — chấp nhận được
+# cho tool nội bộ, không dùng cho public quy mô lớn.
+# =====================================================================
+_API_TOKEN = os.environ.get('ALLTOOL_API_TOKEN') or ''
+if not _API_TOKEN:
+    logger.warning(
+        'ALLTOOL_API_TOKEN chưa đặt: mọi /api/* đang MỞ không cần auth. '
+        'Đặt env này trước khi cho người khác dùng / mở ra mạng.')
+_API_ALLOW_NETWORKS = []
+for _entry in (os.environ.get('ALLTOOL_API_ALLOW_IPS') or '').split(','):
+    _entry = _entry.strip()
+    if _entry:
+        try:
+            _API_ALLOW_NETWORKS.append(ipaddress.ip_network(_entry, strict=False))
+        except ValueError:
+            logger.warning('ALLTOOL_API_ALLOW_IPS: bỏ qua giá trị không hợp lệ: %r', _entry)
+
+
+def _rate_limit_per_minute():
+    try:
+        return max(1, int(os.environ.get('ALLTOOL_RATE_LIMIT_PER_MINUTE', '60')))
+    except ValueError:
+        return 60
+
+
+def _sensitive_rate_limit_per_minute():
+    try:
+        return max(1, int(os.environ.get('ALLTOOL_RATE_LIMIT_SENSITIVE_PER_MINUTE', '10')))
+    except ValueError:
+        return 10
+
+
+def _max_upload_mb():
+    try:
+        return max(1, int(os.environ.get('ALLTOOL_MAX_UPLOAD_MB', '50')))
+    except ValueError:
+        return 50
+
+
+app.config['MAX_CONTENT_LENGTH'] = _max_upload_mb() * 1024 * 1024
+
+# Sliding-window in-memory: {(client_ip, bucket): deque[timestamp]} + lock.
+# F1: bucket tách theo nhóm endpoint — trước đây 1 bucket/IP cho mọi /api/*
+# nên monitor poll status (2s/lần) tự ăn hết budget 10/phút của /api/ssl-free/
+# và bóp chết cả thao tác người dùng. Giờ: 'status' (poll session, read-only)
+# có bucket riêng 60/phút; 'sensitive' (mail-test + ssl-free ghi) 10/phút;
+# 'general' còn lại 60/phút.
+_rate_buckets: dict = {}
+_rate_lock = threading.Lock()
+_RATE_WINDOW_SECONDS = 60
+_SENSITIVE_API_PREFIXES = ('/api/mail-test', '/api/ssl-free/')
+_STATUS_POLL_PREFIX = '/api/ssl-free/session/'
+_STATUS_POLL_LIMIT_PER_MINUTE = 60
+
+
+def _client_ip():
+    return request.remote_addr or 'unknown'
+
+
+def _rate_limited(client_ip, limit, bucket_name='general'):
+    """True nếu IP đã vượt `limit` request trong cửa sổ 60s qua (theo bucket)."""
+    now = time.monotonic()
+    key = (client_ip, bucket_name)
+    with _rate_lock:
+        bucket = _rate_buckets.setdefault(key, deque())
+        while bucket and bucket[0] <= now - _RATE_WINDOW_SECONDS:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            return True
+        bucket.append(now)
+        return False
+
+
+@app.before_request
+def _api_security_gate():
+    # Chặn sớm body vượt MAX_CONTENT_LENGTH: Flask/Werkzeug chỉ raise
+    # RequestEntityTooLarge khi view đọc request, mà nhiều view bắt hết
+    # Exception rồi trả 500 — nên kiểm tra Content-Length ở đây để luôn
+    # trả 413 JSON gọn gàng. (Trường hợp không có Content-Length thì
+    # errorhandler(413) bên dưới lo.)
+    if request.content_length is not None and request.content_length > app.config['MAX_CONTENT_LENGTH']:
+        return jsonify({'error': 'File/request quá lớn (tối đa %d MB)' % _max_upload_mb()}), 413
+    if not request.path.startswith('/api/'):
+        return None
+    client_ip = _client_ip()
+    # 1. IP allowlist (nếu có đặt) — chặn trước cả auth/rate-limit.
+    if _API_ALLOW_NETWORKS:
+        try:
+            addr = ipaddress.ip_address(client_ip)
+        except ValueError:
+            addr = None
+        if addr is None or not any(addr in net for net in _API_ALLOW_NETWORKS):
+            logger.warning('API bị chặn theo IP allowlist: %s -> %s', client_ip, request.path)
+            return jsonify({'error': 'Forbidden: IP không được phép'}), 403
+    # 2. Rate-limit (trước auth để chống dò token bằng brute-force).
+    # F1: bucket riêng theo nhóm — poll status (GET, read-only) không ăn
+    # chung budget với các thao tác ssl-free nhạy cảm.
+    if request.method == 'GET' and request.path.startswith(_STATUS_POLL_PREFIX) and request.path.endswith('/status'):
+        bucket_name, limit = 'status', _STATUS_POLL_LIMIT_PER_MINUTE
+    elif request.path.startswith(_SENSITIVE_API_PREFIXES):
+        bucket_name, limit = 'sensitive', _sensitive_rate_limit_per_minute()
+    else:
+        bucket_name, limit = 'general', _rate_limit_per_minute()
+    if _rate_limited(client_ip, limit, bucket_name):
+        resp = jsonify({'error': 'Too many requests, thử lại sau 60 giây'})
+        resp.headers['Retry-After'] = '60'
+        return resp, 429
+    # 3. Token auth — chỉ bắt buộc khi ALLTOOL_API_TOKEN đã đặt.
+    if _API_TOKEN:
+        token = request.headers.get('X-API-Token', '')
+        if not hmac.compare_digest(token, _API_TOKEN):
+            logger.warning('API bị chặn do thiếu/sai token: %s -> %s', client_ip, request.path)
+            return jsonify({'error': 'Unauthorized: thiếu hoặc sai X-API-Token'}), 401
+    return None
+
+
+@app.errorhandler(413)
+def _handle_request_too_large(exc):
+    # Flask tự raise khi body vượt MAX_CONTENT_LENGTH (vd upload ZIP > 50MB).
+    return jsonify({'error': 'File/request quá lớn (tối đa %d MB)' % _max_upload_mb()}), 413
 
 # ==== Static files: cache 1 ngày + gzip (hiệu năng) ====
 _static_cache: dict = {}
@@ -206,7 +356,32 @@ def _cached_post_api():
                     if isinstance(raw, (bytes, bytearray)) and len(raw) > 512 * 1024:
                         return out
                     payload = out[0].get_json()
-                    if isinstance(payload, dict) and not payload.get('error'):
+                    # E8: không cache kết quả tra cứu lỗi (dns_lookup_error /
+                    # lookup_error) như kết quả đúng — lỗi thoáng qua sẽ
+                    # "dính" cả TTL 300s nếu cache. Kiểm tra cả cấp top-level,
+                    # summary (check-dns detail) và từng item (bulk).
+                    _has_lookup_error = (
+                        bool(payload.get('dns_lookup_error') or payload.get('lookup_error'))
+                        or bool((payload.get('summary') or {}).get('lookup_error'))
+                        or any(isinstance(_it, dict) and (_it.get('lookup_error') or _it.get('dns_lookup_error'))
+                               for _it in (payload.get('results') or []))
+                    )
+                    # L4 (01/12): không cache kết quả từng phần — payload
+                    # WHOIS có `errors` non-empty hoặc `note` (vd hết ngân
+                    # sách 20s) là kết quả lỗi thoáng qua; cache nó thì panel
+                    # WHOIS dính trống + banner sai cả TTL 300s. (History
+                    # cũng có `note` khi thiếu nguồn — không cache cũng đúng.)
+                    # L6 (01/12): kết quả bulk có item lỗi (`error`
+                    # non-empty) cũng là từng phần — vd Bulk SSL tra domain
+                    # không tồn tại đúng lúc DoH chập chờn thì fail-open rồi
+                    # 'connection reset'; cache response đó 300s thì UI cứ
+                    # báo sai dù DoH đã hồi phục.
+                    _has_partial_error = (
+                        bool(payload.get('errors')) or bool(payload.get('note'))
+                        or any(isinstance(_it, dict) and _it.get('error')
+                               for _it in (payload.get('results') or []))
+                    )
+                    if isinstance(payload, dict) and not payload.get('error') and not _has_lookup_error and not _has_partial_error:
                         cache_set(key, payload)
             except Exception:
                 pass
@@ -535,7 +710,7 @@ def api_ssl_quick_zip():
         return send_file(full_path, as_attachment=True, download_name=os.path.basename(full_path))
     except Exception as exc:
         logger.exception('Error in /api/ssl-quick-zip')
-        return jsonify({"error": str(exc)}), 500
+        return _api_error(exc)
 
 
 @app.route('/api/ssl-quick-folder', methods=['GET'])
@@ -615,14 +790,23 @@ def api_ssl_upload():
             return jsonify({"error": "Uploaded files were empty or invalid"}), 400
 
         results = _scan_ssl_catalog(target_dir)
-        return jsonify({
+        # E9: ZIP/file không khớp tên chuẩn thì items=[] im lặng. Báo rõ để
+        # caller biết server không giải nén ZIP (việc đó do client làm bằng JSZip).
+        resp = {
             "items": results,
             "base_dir": target_dir,
-            "saved_files": saved_count
-        }), 200
+            "saved_files": saved_count,
+        }
+        if not results:
+            resp["error"] = ("Không tìm thấy file certificate hợp lệ trong các file đã tải lên. "
+                             "Server chỉ nhận file PEM/CRT tên chuẩn (cert/key/bundle...); "
+                             "file .zip cần được giải nén ở client trước khi tải lên.")
+        return jsonify(resp), 200
+    except RequestEntityTooLarge:
+        raise  # để errorhandler(413) trả JSON gọn, không bị nuốt thành 500
     except Exception as exc:
         logger.exception('Error in /api/ssl-upload')
-        return jsonify({"error": str(exc)}), 500
+        return _api_error(exc)
 
 
 
@@ -640,22 +824,26 @@ def _ssl_cert_domains(cert_text: str):
         return [], ''
     domains = _cert_dns_entries(cert)
     expiry = ''
-    for attr in ('not_valid_after_utc', 'not_valid_after'):
-        val = getattr(cert, attr, None)
-        if val is None:
-            continue
-        try:
-            expiry = val.strftime('%d/%m/%Y %H:%M UTC')
-            break
-        except Exception:
-            continue
+    try:
+        expiry = _cert_validity(cert)[1].strftime('%d/%m/%Y %H:%M UTC')
+    except Exception:
+        expiry = ''
     return domains, expiry
 
 
 @app.route('/api/ssl-cert-domains', methods=['POST'])
 def api_ssl_cert_domains():
+    # E9: trước đây text rác trả {'domains': [], 'not_after': ''} im lặng (200)
+    # khiến caller tưởng thành công mà rỗng. Giờ trả trường 'error' rõ ràng.
     data = request.get_json(silent=True) or {}
-    domains, expiry = _ssl_cert_domains(data.get('cert', ''))
+    cert_text = data.get('cert', '') or ''
+    if not cert_text.strip():
+        return jsonify({'domains': [], 'not_after': '',
+                        'error': 'Thiếu nội dung certificate (field "cert" trống).'}), 400
+    domains, expiry = _ssl_cert_domains(cert_text)
+    if not domains:
+        return jsonify({'domains': [], 'not_after': '',
+                        'error': 'Không đọc được certificate hợp lệ trong nội dung đã gửi (không có khối PEM CERTIFICATE hợp lệ).'}), 400
     return jsonify({'domains': domains, 'not_after': expiry})
 
 
@@ -868,8 +1056,8 @@ def api_check_cert_file():
                     infos.append({
                         "subject": c.subject.rfc4514_string(),
                         "issuer": c.issuer.rfc4514_string(),
-                        "not_valid_before": c.not_valid_before.strftime('%Y-%m-%d %H:%M:%S'),
-                        "not_valid_after": c.not_valid_after.strftime('%Y-%m-%d %H:%M:%S'),
+                        "not_valid_before": _cert_validity(c)[0].strftime('%Y-%m-%d %H:%M:%S'),
+                        "not_valid_after": _cert_validity(c)[1].strftime('%Y-%m-%d %H:%M:%S'),
                         "serial_number": str(c.serial_number),
                         "signature_algorithm": c.signature_hash_algorithm.name if c.signature_hash_algorithm else None,
                         "version": c.version.name
@@ -889,7 +1077,7 @@ def api_check_cert_file():
         return jsonify(result), 200
     except Exception as e:
         logger.error(f"Exception in /api/check-cert-file: {e}")
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 # Disable caching for API responses (static files keep long-lived cache headers)
 @app.after_request
@@ -935,8 +1123,80 @@ DNS_SERVERS = {
 
 RECORD_TYPES = ["A", "AAAA", "MX", "NS", "TXT", "CNAME", "SOA", "CAA"]
 
-# Thread pool for parallel queries
-executor = ThreadPoolExecutor(max_workers=128)
+# Thread pool for parallel queries (P3-21: giới hạn 32 worker — đủ cho fan-out
+# DNS 25 resolver mà không bùng thread khi nhiều request đồng thời).
+executor = ThreadPoolExecutor(max_workers=32)
+
+
+def _cert_validity(cert_obj):
+    """Trả (not_valid_before, not_valid_after) dạng aware datetime (UTC).
+
+    Dùng *_utc để tránh CryptographyDeprecationWarning; chỉ chạm tới thuộc
+    tính naive cũ khi chạy trên cryptography quá cũ không có *_utc.
+    """
+    try:
+        return cert_obj.not_valid_before_utc, cert_obj.not_valid_after_utc
+    except AttributeError:
+        return (cert_obj.not_valid_before.replace(tzinfo=timezone.utc),
+                cert_obj.not_valid_after.replace(tzinfo=timezone.utc))
+
+
+# N1 (01/12/2026): bảng tên rút gọn cho /api/decode-cert.
+_CERT_ATTR_NAMES = {
+    '2.5.4.3': 'CN', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C',
+    '2.5.4.8': 'ST', '2.5.4.7': 'L', '1.2.840.113549.1.9.1': 'emailAddress',
+    '2.5.4.5': 'SERIALNUMBER', '2.5.4.4': 'SN', '2.5.4.42': 'GN',
+    '2.5.4.12': 'T', '2.5.4.9': 'STREET', '2.5.4.17': 'POSTALCODE',
+}
+_CERT_SIG_NAMES = {
+    '1.2.840.113549.1.1.4': 'MD5withRSA',
+    '1.2.840.113549.1.1.5': 'SHA1withRSA',
+    '1.2.840.113549.1.1.14': 'SHA224withRSA',
+    '1.2.840.113549.1.1.11': 'SHA256withRSA',
+    '1.2.840.113549.1.1.12': 'SHA384withRSA',
+    '1.2.840.113549.1.1.13': 'SHA512withRSA',
+    '1.2.840.113549.1.1.10': 'RSASSA-PSS',
+    '1.2.840.10045.4.3.1': 'ECDSA-SHA1',
+    '1.2.840.10045.4.3.2': 'ECDSA-SHA256',
+    '1.2.840.10045.4.3.3': 'ECDSA-SHA384',
+    '1.2.840.10045.4.3.4': 'ECDSA-SHA512',
+    '1.3.101.112': 'Ed25519',
+    '1.3.101.113': 'Ed448',
+}
+_EC_CURVE_NAMES = {'secp256r1': 'P-256', 'secp384r1': 'P-384', 'secp521r1': 'P-521'}
+
+
+def _cert_key_type(pub) -> str:
+    """Mô tả khóa công khai: 'RSA 2048 bits', 'ECDSA P-256', 'Ed25519'..."""
+    if isinstance(pub, rsa.RSAPublicKey):
+        return f"RSA {pub.key_size} bits"
+    if isinstance(pub, ec.EllipticCurvePublicKey):
+        return f"ECDSA {_EC_CURVE_NAMES.get(pub.curve.name, pub.curve.name)}"
+    if isinstance(pub, ed25519.Ed25519PublicKey):
+        return "Ed25519"
+    if isinstance(pub, dsa.DSAPublicKey):
+        return f"DSA {pub.key_size} bits"
+    return "Unknown"
+
+
+def _dns_error_code(exc):
+    """Mã lỗi DNS ngắn gọn cho client — không lộ str(e) nội bộ."""
+    if isinstance(exc, dns.resolver.NXDOMAIN):
+        return 'nxdomain'
+    if isinstance(exc, dns.resolver.NoAnswer):
+        return 'no_answer'
+    if isinstance(exc, dns.exception.Timeout):
+        return 'dns_timeout'
+    if isinstance(exc, dns.resolver.NoNameservers):
+        return 'dns_no_nameservers'
+    return 'dns_error'
+
+
+def _api_error(exc, code='INTERNAL_ERROR'):
+    """Lỗi 500 có cấu trúc {error: {code, message}}; chi tiết chỉ ghi log server."""
+    logger.exception('API internal error [%s]', code)
+    return jsonify({'error': {'code': code,
+                              'message': 'Đã xảy ra lỗi nội bộ. Vui lòng thử lại sau.'}}), 500
 
 
 def query_dns_record(domain: str, record_type: str, dns_server: str, server_name: str) -> Dict:
@@ -957,7 +1217,7 @@ def query_dns_record(domain: str, record_type: str, dns_server: str, server_name
                 results.append(f"{rdata.preference} {rdata.exchange}")
             else:
                 results.append(str(rdata))
-        
+
         return {
             "server_name": server_name,
             "ip": dns_server,
@@ -965,7 +1225,8 @@ def query_dns_record(domain: str, record_type: str, dns_server: str, server_name
             "status": "success",
             "records": results
         }
-    except Exception:
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        # Resolver trả lời dứt khoát: domain/type này thật sự không có bản ghi.
         return {
             "server_name": server_name,
             "ip": dns_server,
@@ -973,65 +1234,143 @@ def query_dns_record(domain: str, record_type: str, dns_server: str, server_name
             "status": "no_records",
             "records": []
         }
+    except (dns.exception.Timeout, dns.resolver.NoNameservers, OSError) as exc:
+        # Không liên lạc được với resolver / hết timeout: đây là LỖI TRA CỨU,
+        # không phải "không có bản ghi" — frontend phải báo, không được hiển
+        # thị bảng trống như fact (P1-6).
+        return {
+            "server_name": server_name,
+            "ip": dns_server,
+            "record_type": record_type,
+            "status": "lookup_error",
+            "records": [],
+            "error_code": _dns_error_code(exc),
+        }
+    except Exception as exc:
+        return {
+            "server_name": server_name,
+            "ip": dns_server,
+            "record_type": record_type,
+            "status": "lookup_error",
+            "records": [],
+            "error_code": _dns_error_code(exc),
+        }
 
 
 def check_dnssec_fast(domain: str) -> Dict:
-    """Check DNSSEC status - fast version"""
+    """Check DNSSEC status - fast version.
+
+    S4 (01/12/2026): phân biệt "thật sự không có DNSSEC" với "không tra
+    cứu được". Trước đây mọi lỗi tra cứu (timeout, UDP bị chặn) đều bị
+    gộp thành (False, 0) nên kết quả luôn là "Not enabled" — gây hiểu
+    lầm với domain thật sự có DNSSEC (vd cloudflare.com có DS + DNSKEY
+    thật theo Google DoH). Giờ mỗi loại bản ghi trả về 3 trạng thái:
+    - có bản ghi / không có bản ghi (NoAnswer/NXDOMAIN: trả lời dứt
+      khoát) / lỗi tra cứu (timeout, NoNameservers, OSError...).
+    - Chỉ kết luận "Not enabled" khi có câu trả lời dứt khoát (DNSKEY
+      vắng mặt chắc chắn, hoặc cả hai đều vắng mặt chắc chắn); còn
+      không thì enabled=None, status="unknown", lookup_error=True để
+      frontend hiện "Không kiểm tra được" thay vì "Disabled".
+    """
     result = {
-        "enabled": False,
+        "enabled": None,
         "valid": False,
-        "status": "Not enabled",
+        "status": "unknown",
+        "lookup_error": True,
         "details": {}
     }
-    
+
     try:
         resolver = dns.resolver.Resolver()
         resolver.cache = None
         resolver.timeout = 3
         resolver.lifetime = 3
         resolver.use_edns(0, dns.flags.DO, 4096)
-        
-        # Check DNSKEY and DS in parallel (dùng executor global, tránh tạo pool mới mỗi lần gọi)
+
+        # Trả về (present, count, lookup_error):
+        # - present=True: có bản ghi.
+        # - present=False, lookup_error=False: NoAnswer/NXDOMAIN — trả lời
+        #   dứt khoát là không có bản ghi đó.
+        # - present=False, lookup_error=True: timeout / không liên lạc được
+        #   resolver — KHÔNG kết luận được gì về bản ghi đó.
         def check_dnskey():
             try:
                 response = resolver.resolve(domain, 'DNSKEY')
-                return True, len(list(response))
-            except:
-                return False, 0
+                return True, len(list(response)), False
+            except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+                return False, 0, False
+            except (dns.exception.DNSException, OSError):
+                return False, 0, True
 
         def check_ds():
             try:
                 response = resolver.resolve(domain, 'DS')
-                return True, len(list(response))
-            except:
-                return False, 0
+                return True, len(list(response)), False
+            except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+                return False, 0, False
+            except (dns.exception.DNSException, OSError):
+                return False, 0, True
 
         dnskey_future = executor.submit(check_dnskey)
         ds_future = executor.submit(check_ds)
 
-        dnskey_result = dnskey_future.result()
-        ds_result = ds_future.result()
-        
-        result["details"]["dnskey"] = dnskey_result[0]
-        result["details"]["dnskey_count"] = dnskey_result[1]
-        result["details"]["ds"] = ds_result[0]
-        result["details"]["ds_count"] = ds_result[1]
-        
-        # Determine DNSSEC status
-        if result["details"]["dnskey"] and result["details"]["ds"]:
+        # result() không timeout sẽ treo vô hạn nếu executor toàn cục kẹt
+        # (hàng đợi 32 thread đầy, task chưa được chạy) dù resolver bên
+        # trong đã giới hạn 3s — hết 5s thì coi như lỗi tra cứu, không
+        # được kết luận "không có bản ghi" (S4).
+        try:
+            dnskey_result = dnskey_future.result(timeout=5)
+        except FuturesTimeoutError:
+            dnskey_result = (False, 0, True)
+            result["details"]["dnskey_timeout"] = True
+        try:
+            ds_result = ds_future.result(timeout=5)
+        except FuturesTimeoutError:
+            ds_result = (False, 0, True)
+            result["details"]["ds_timeout"] = True
+
+        dnskey_present, dnskey_count, dnskey_error = dnskey_result
+        ds_present, ds_count, ds_error = ds_result
+
+        result["details"]["dnskey"] = dnskey_present
+        result["details"]["dnskey_count"] = dnskey_count
+        result["details"]["dnskey_error"] = dnskey_error
+        result["details"]["ds"] = ds_present
+        result["details"]["ds_count"] = ds_count
+        result["details"]["ds_error"] = ds_error
+
+        # Determine DNSSEC status — chỉ kết luận khi có câu trả lời dứt
+        # khoát; lỗi tra cứu thì giữ "unknown" (enabled=None).
+        if dnskey_present and ds_present:
             result["enabled"] = True
             result["valid"] = True
             result["status"] = "Enabled & Signed"
-        elif result["details"]["dnskey"]:
+            result["lookup_error"] = False
+        elif dnskey_present:
             result["enabled"] = True
             result["valid"] = False
-            result["status"] = "Enabled (no DS)"
-        else:
+            result["status"] = "Enabled (DS unverified)" if ds_error else "Enabled (no DS)"
+            result["lookup_error"] = False
+        elif ds_present:
+            # DS ở parent chứng tỏ zone được ký, dù DNSKEY chưa xác minh
+            # được (lỗi tra cứu) hoặc vắng mặt (cấu hình lỗi).
+            result["enabled"] = True
+            result["valid"] = False
+            result["status"] = "Enabled (DNSKEY unverified)" if dnskey_error else "Enabled (no DNSKEY)"
+            result["lookup_error"] = False
+        elif not dnskey_error:
+            # DNSKEY vắng mặt chắc chắn -> zone không ký DNSSEC, bất kể
+            # DS tra cứu được hay lỗi (DS lỗi không đổi kết luận này).
+            result["enabled"] = False
+            result["valid"] = False
             result["status"] = "Not enabled"
-            
-    except Exception as e:
+            result["lookup_error"] = False
+        # Còn lại: DNSKEY lỗi tra cứu và DS vắng mặt hoặc lỗi -> không
+        # kết luận được gì, giữ nguyên unknown (enabled=None).
+
+    except Exception:
         result["status"] = "Check failed"
-    
+
     return result
 
 
@@ -1071,38 +1410,62 @@ def check_dns_fast(domain: str, record_types: List[str]) -> Dict:
     dnssec_future = executor.submit(check_dnssec_fast, domain)
     
     # Collect DNS results
-    for future in as_completed(futures):
+    # as_completed() không timeout sẽ treo vô hạn nếu một task kẹt (vd
+    # executor toàn cục đầy, task chờ lượt chạy); mỗi query đã giới hạn
+    # lifetime 3s nên deadline tổng 10s là đủ — task chưa xong giữ
+    # 'pending' và được đổi thành lookup_error ở dưới.
+    _done, _not_done = wait(futures, timeout=10)
+    for future in _done:
         try:
             result = future.result()
             record_type = result["record_type"]
             server_name = result["server_name"]
-            
+
             results["dns_records"][record_type]["servers"][server_name] = {
                 "ip": result["ip"],
                 "status": result["status"],
                 "records": result["records"]
             }
-        except:
+        except Exception:
             pass
 
     for record_type in record_types:
         for server_data in results["dns_records"][record_type]["servers"].values():
             if server_data["status"] == "pending":
-                server_data["status"] = "no_records"
-    
-    # Get DNSSEC result
-    results["dnssec"] = dnssec_future.result()
-    
+                # Future lỗi giữa chừng: không kết luận được gì -> lookup_error,
+                # không được ghi "no_records" (P1-6).
+                server_data["status"] = "lookup_error"
+                server_data["error_code"] = "dns_error"
+
+    # Get DNSSEC result (result() không timeout sẽ treo nếu task DNSSEC
+    # còn kẹt trong hàng đợi executor toàn cục — hết 10s thì báo lỗi).
+    try:
+        results["dnssec"] = dnssec_future.result(timeout=10)
+    except FuturesTimeoutError:
+        # S4: timeout = không kiểm tra được, không phải "Disabled".
+        results["dnssec"] = {"enabled": None, "valid": False, "status": "Check failed", "lookup_error": True, "details": {"timeout": True}}
+
     # Calculate success rates
     for record_type in record_types:
         servers = results["dns_records"][record_type]["servers"]
         success_count = sum(1 for s in servers.values() if s["status"] == "success")
+        error_count = sum(1 for s in servers.values() if s["status"] == "lookup_error")
         results["dns_records"][record_type]["success_rate"] = f"{success_count}/{len(DNS_SERVERS)}"
-    
-    # Summary
+        results["dns_records"][record_type]["error_rate"] = f"{error_count}/{len(DNS_SERVERS)}"
+
+    # Summary: lookup_error=True khi KHÔNG resolver nào trả lời dứt khoát
+    # (success hoặc no_records) ở bất kỳ loại record nào — lúc đó toàn bộ
+    # kết quả là "không kiểm tra được", không phải "không có bản ghi".
+    responded = set()
+    for record_type in record_types:
+        for name, s in results["dns_records"][record_type]["servers"].items():
+            if s["status"] in ("success", "no_records"):
+                responded.add(name)
     results["summary"] = {
         "dnssec_enabled": results["dnssec"]["enabled"],
-        "resolver_count": len(DNS_SERVERS)
+        "resolver_count": len(DNS_SERVERS),
+        "responded_resolvers": len(responded),
+        "lookup_error": len(responded) == 0,
     }
     
     return results
@@ -1112,6 +1475,32 @@ def _normalize_domain_input(domain: str) -> str:
     domain = (domain or '').strip().lower()
     domain = domain.replace('http://', '').replace('https://', '')
     domain = domain.split('/')[0].split(':')[0]
+    return domain
+
+
+def _validate_domain_format(domain: str) -> str:
+    """E4: validate FQDN sau khi normalize. Trả domain đã chuẩn hoá, hoặc
+    raise ValueError với thông báo rõ (thay vì đem đi query rồi lookup_error).
+    Dùng chung cho check-dns / basic / bulk / history / email-auth / ssl."""
+    domain = _normalize_domain_input(domain)
+    if not domain:
+        raise ValueError('Domain is required')
+    if len(domain) > 253:
+        raise ValueError(f'Domain quá dài ({len(domain)} ký tự, tối đa 253): {domain}')
+    if '.' not in domain:
+        raise ValueError(f'Domain không hợp lệ (phải là FQDN, vd example.com): {domain}')
+    if '..' in domain or domain.startswith('.') or domain.endswith('.'):
+        raise ValueError(f'Domain không hợp lệ (dấu chấm sai vị trí): {domain}')
+    labels = domain.split('.')
+    for label in labels:
+        if not label:
+            raise ValueError(f'Domain không hợp lệ (label rỗng): {domain}')
+        if len(label) > 63:
+            raise ValueError(f'Label quá dài ({len(label)} ký tự, tối đa 63): {label}')
+        if label.startswith('-') or label.endswith('-'):
+            raise ValueError(f'Dấu gạch ngang sai vị trí trong label: {label}')
+        if not re.fullmatch(r'[a-z0-9-]+', label):
+            raise ValueError(f'Ký tự không hợp lệ trong domain: {domain}')
     return domain
 
 
@@ -1136,6 +1525,11 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
     url = 'https://dns.google/resolve'
 
     def _udp_query(record_type: str):
+        """Trả (status, records): 'success' | 'no_record' | 'error'.
+
+        Chỉ NXDOMAIN/NoAnswer mới là "không có bản ghi" dứt khoát; timeout
+        hay lỗi mạng là 'error' để tầng DoH thử lại và để caller phân biệt.
+        """
         try:
             resolver = dns.resolver.Resolver(configure=False)
             resolver.nameservers = [resolver_ip, '1.1.1.1']
@@ -1148,19 +1542,23 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
                     results.append(f"{rdata.preference} {rdata.exchange}".strip())
                 else:
                     results.append(str(rdata))
-            return results or None
+            return ('success', results) if results else ('no_record', [])
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+            return ('no_record', [])
         except Exception:
-            return None
+            return ('error', None)
 
     def doh_query(record_type: str) -> tuple:
         try:
-            udp_answers = _udp_query(record_type)
-            if udp_answers:
+            udp_status, udp_answers = _udp_query(record_type)
+            if udp_status == 'success':
                 return record_type, {"status": "success", "records": udp_answers}
 
             resp = _DOH_HTTP.get(url, params={'name': domain, 'type': record_type}, timeout=3)
             if resp.status_code != 200:
-                return record_type, {"status": "no_record", "records": []}
+                # DoH không trả lời được: lỗi tra cứu, KHÔNG phải "no_record".
+                return record_type, {"status": "lookup_error", "records": [],
+                                     "error_code": f"doh_http_{resp.status_code}"}
             j = resp.json()
             answers = []
             if 'Answer' in j and isinstance(j['Answer'], list) and len(j['Answer']) > 0:
@@ -1171,8 +1569,9 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
             if answers:
                 return record_type, {"status": "success", "records": answers}
             return record_type, {"status": "no_record", "records": []}
-        except Exception:
-            return record_type, {"status": "no_record", "records": []}
+        except Exception as exc:
+            return record_type, {"status": "lookup_error", "records": [],
+                                 "error_code": _dns_error_code(exc) if isinstance(exc, dns.exception.DNSException) else "doh_error"}
 
     def _get_dnssec():
         return check_dnssec_fast(domain)
@@ -1201,8 +1600,7 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
                 cert_obj = x509.load_der_x509_certificate(cert_der, default_backend())
                 issuer_cn = cert_obj.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
                 issuer_org = cert_obj.issuer.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
-                valid_from = getattr(cert_obj, 'not_valid_before_utc', cert_obj.not_valid_before.replace(tzinfo=timezone.utc))
-                valid_to = getattr(cert_obj, 'not_valid_after_utc', cert_obj.not_valid_after.replace(tzinfo=timezone.utc))
+                valid_from, valid_to = _cert_validity(cert_obj)
                 now_utc = datetime.now(timezone.utc)
 
                 ssl_info.update({
@@ -1211,8 +1609,8 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
                     "valid_to": valid_to.isoformat(),
                     "days_remaining": int((valid_to - now_utc).total_seconds() // 86400)
                 })
-        except Exception as e:
-            ssl_info["error"] = str(e)
+        except Exception:
+            ssl_info["error"] = "Không lấy được chứng chỉ SSL (kết nối :443 lỗi)"
         return ssl_info
 
     futures = [executor.submit(doh_query, rt) for rt in valid_types]
@@ -1220,35 +1618,72 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
     dnssec_future = executor.submit(_get_dnssec) if include_dnssec else None
     ssl_future = executor.submit(_get_ssl) if include_ssl else None
 
-    for f in as_completed(futures):
+    # as_completed() không timeout sẽ treo vô hạn nếu một task kẹt trong
+    # hàng đợi executor toàn cục; mỗi DoH query đã giới hạn ~5s nên
+    # deadline tổng 10s là đủ — loại record chưa xong sẽ vắng mặt và được
+    # tính vào lookup_error_types ở dưới.
+    _done, _not_done = wait(futures, timeout=10)
+    for f in _done:
         try:
             rt, payload = f.result()
             records_out[rt] = payload
         except Exception:
             continue
 
-    dnssec = dnssec_future.result() if dnssec_future else {"enabled": False, "valid": False, "status": "Skipped", "details": {}}
-    ssl_info = ssl_future.result() if ssl_future else {
-        "issuer": None,
-        "valid_from": None,
-        "valid_to": None,
-        "days_remaining": None,
-        "error": None
-    }
+    for f, rt in zip(futures, valid_types):
+        if f not in _done:
+            # Task quá deadline tổng: ghi lookup_error để không bị hiểu
+            # nhầm thành "không có bản ghi" và không bị cache như đủ.
+            records_out[rt] = {"status": "lookup_error", "records": [],
+                               "error_code": "timeout"}
 
+    # result() không timeout sẽ treo nếu task DNSSEC/SSL còn kẹt trong hàng
+    # đợi executor — hết hạn thì trả kết quả lỗi từng phần thay vì treo.
+    try:
+        dnssec = dnssec_future.result(timeout=10) if dnssec_future else {"enabled": False, "valid": False, "status": "Skipped", "details": {}}
+    except FuturesTimeoutError:
+        # S4: timeout = không kiểm tra được, không phải "Disabled".
+        dnssec = {"enabled": None, "valid": False, "status": "Check failed", "lookup_error": True, "details": {"timeout": True}}
+    try:
+        ssl_info = ssl_future.result(timeout=5) if ssl_future else {
+            "issuer": None,
+            "valid_from": None,
+            "valid_to": None,
+            "days_remaining": None,
+            "error": None
+        }
+    except FuturesTimeoutError:
+        ssl_info = {
+            "issuer": None,
+            "valid_from": None,
+            "valid_to": None,
+            "days_remaining": None,
+            "error": "Quá thời gian lấy chứng chỉ SSL (timeout)"
+        }
+
+    # Toàn bộ loại record đều lỗi tra cứu -> frontend phải báo banner
+    # "không kiểm tra được DNS" thay vì hiển thị "No record" (P1-6).
+    lookup_error_types = [rt for rt in valid_types
+                          if (records_out.get(rt) or {}).get('status') == 'lookup_error']
     result = {
         "domain": domain,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "records": records_out,
         "dnssec": dnssec,
         "ssl": ssl_info,
-        "resolver_used": {"name": "Google Public DNS", "ip": resolver_ip}
+        "resolver_used": {"name": "Google Public DNS", "ip": resolver_ip},
+        "dns_lookup_error": bool(records_out) and len(lookup_error_types) == len(valid_types),
+        "lookup_error_types": lookup_error_types,
     }
 
-    try:
-        cache_set(cache_key, result)
-    except Exception:
-        pass
+    # E8: kết quả có lookup_error thì KHÔNG cache (hoặc lỗi thoáng qua sẽ
+    # dính 300s). Chỉ cache khi mọi record tra cứu được dứt khoát.
+    # S4: DNSSEC "unknown" (lỗi tra cứu thoáng qua) cũng không cache.
+    if not lookup_error_types and not dnssec.get("lookup_error"):
+        try:
+            cache_set(cache_key, result)
+        except Exception:
+            pass
 
     return result
 
@@ -1714,7 +2149,10 @@ def _fetch_mnemonic_history(domain: str, limit: int = 1000) -> dict:
 
         return _build_history_source('mnemonic', 'Mnemonic PDNS', records, endpoint=endpoint)
     except Exception as exc:
-        return _build_history_source('mnemonic', 'Mnemonic PDNS', [], error=str(exc), endpoint=endpoint)
+        # E7: không lộ raw exception Python (vd lỗi parse JSON 'Expecting
+        # value: line 1 column 1...') ra API — map sang thông báo chung.
+        logger.warning('Mnemonic PDNS lỗi: %s', exc)
+        return _build_history_source('mnemonic', 'Mnemonic PDNS', [], error='Không lấy được dữ liệu từ Mnemonic PDNS (nguồn không phản hồi hoặc trả về dữ liệu không hợp lệ).', endpoint=endpoint)
 
 
 def _fetch_robtex_history(domain: str) -> dict:
@@ -1748,6 +2186,22 @@ def _fetch_robtex_history(domain: str) -> dict:
         return _build_history_source('robtex', 'Robtex PDNS', records, endpoint=endpoint)
     except Exception as exc:
         return _build_history_source('robtex', 'Robtex PDNS', [], error=str(exc), endpoint=endpoint)
+
+
+# Deadline tổng cho toàn bộ DNS History (phase 1 song song + augment nối tiếp):
+# trước đây mỗi nguồn chờ riêng 12-15s và augment chạy nối tiếp tới 6 lookup x 12s,
+# nên tổng có thể lên 45s+. Deadline này cắt toàn bộ ở ~20s, trả kết quả từng phần.
+DNS_HISTORY_TOTAL_TIMEOUT_SECONDS = int(os.environ.get('DNS_HISTORY_TOTAL_TIMEOUT_SECONDS', '20'))
+_DNS_HISTORY_SOURCE_LABELS = {
+    'mnemonic': 'Mnemonic PDNS',
+    'robtex': 'Robtex PDNS',
+    'urlscan': 'urlscan.io',
+    'hackertarget': 'HackerTarget',
+    'hackertarget_dns': 'HackerTarget DNS',
+    'subdomain_center': 'Subdomain Center',
+    'rapiddns': 'RapidDNS',
+    'circl': 'CIRCL PDNS',
+}
 
 
 def _merge_history_sources(domain: str, sources: List[dict]) -> dict:
@@ -1799,7 +2253,7 @@ def _merge_history_sources(domain: str, sources: List[dict]) -> dict:
     return _build_history_source('combined', 'Tổng hợp', combined_records, endpoint='mnemonic + robtex + urlscan + hackertarget + hackertarget_dns + subdomain_center + rapiddns + circl')
 
 
-def _augment_history_sources(domain: str, sources: List[dict]) -> List[dict]:
+def _augment_history_sources(domain: str, sources: List[dict], deadline: float = None) -> List[dict]:
     robtex_source = next((item for item in sources if item.get('id') == 'robtex'), None)
     if not robtex_source:
         return sources
@@ -1848,8 +2302,13 @@ def _augment_history_sources(domain: str, sources: List[dict]) -> List[dict]:
 
     related_records = []
     for lookup_type, answer, endpoint, params in related_queries:
+        # Cắt theo deadline tổng: hết deadline thì dừng, giữ kết quả từng phần
+        # (trước đây vòng này chạy nối tiếp tới 6 lookup x 12s = tối đa 72s).
+        remaining = deadline - time.monotonic() if deadline is not None else 12
+        if remaining <= 0:
+            break
         try:
-            resp = _DNS_HISTORY_HTTP.get(endpoint, params=params, timeout=12)
+            resp = _DNS_HISTORY_HTTP.get(endpoint, params=params, timeout=min(12, remaining))
             payload = resp.json() if resp.content else {}
             if resp.status_code != 200:
                 continue
@@ -1908,10 +2367,10 @@ def _augment_history_sources(domain: str, sources: List[dict]) -> List[dict]:
 def api_check_dns_history():
     try:
         data = request.get_json(silent=True) or {}
-        domain = _normalize_domain_input(data.get('domain', ''))
-
-        if not domain:
-            return jsonify({"error": "Domain is required"}), 400
+        try:
+            domain = _validate_domain_format(data.get('domain', ''))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
         cache_key = f'history:{domain}'
         cached = dns_history_cache_get(cache_key)
@@ -1923,6 +2382,11 @@ def api_check_dns_history():
             return Response(flask_json.dumps(payload), mimetype='application/json'), 200
 
         # Query free DNS/passive-DNS sources in parallel (no API keys required).
+        # Deadline tổng ~20s cho toàn bộ 8 nguồn: trước đây .result() không timeout
+        # nên phải chờ nguồn chậm nhất (mnemonic ~15,7s) rồi augment nối tiếp thêm
+        # ~11,6s, tổng live 34,45s (stress 45,66s). Hết deadline trả từng phần.
+        from concurrent.futures import wait as _futures_wait, FIRST_COMPLETED
+        deadline = time.monotonic() + DNS_HISTORY_TOTAL_TIMEOUT_SECONDS
         source_fetchers = {
             'mnemonic': _fetch_mnemonic_history,
             'robtex': _fetch_robtex_history,
@@ -1933,14 +2397,51 @@ def api_check_dns_history():
             'rapiddns': _fetch_rapiddns_history,
             'circl': _fetch_circl_history,
         }
-        with ThreadPoolExecutor(max_workers=len(source_fetchers)) as pool:
+        pool = ThreadPoolExecutor(max_workers=min(16, len(source_fetchers)))
+        try:
             futures = {
                 source_id: pool.submit(fetcher, domain)
                 for source_id, fetcher in source_fetchers.items()
             }
-            sources = [futures[name].result() for name in source_fetchers]
+            # Thu kết quả theo thứ tự hoàn thành (wait/FIRST_COMPLETED): nguồn nào
+            # xong trước lấy trước — nguồn chậm đầu danh sách (vd mnemonic) không
+            # được ăn hết deadline rồi làm mất kết quả của các nguồn đã xong.
+            fut_to_id = {fut: source_id for source_id, fut in futures.items()}
+            results = {}
+            pending = set(futures.values())
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                done, pending = _futures_wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+                for fut in done:
+                    source_id = fut_to_id[fut]
+                    try:
+                        results[source_id] = fut.result()
+                    except Exception as exc:
+                        results[source_id] = _build_history_source(
+                            source_id, _DNS_HISTORY_SOURCE_LABELS[source_id], [],
+                            error=str(exc),
+                        )
+            incomplete = False
+            sources = []
+            for source_id in source_fetchers:
+                if source_id in results:
+                    sources.append(results[source_id])
+                else:
+                    incomplete = True
+                    sources.append(_build_history_source(
+                        source_id, _DNS_HISTORY_SOURCE_LABELS[source_id], [],
+                        error=f'Hết thời gian chờ ({DNS_HISTORY_TOTAL_TIMEOUT_SECONDS} giây) — nguồn chưa kịp trả.',
+                    ))
+        finally:
+            # Không chờ thread chậm trong pool (with-block cũ chờ hết) — trả ngay,
+            # thread nền tự kết thúc, kết quả của chúng bị bỏ.
+            pool.shutdown(wait=False, cancel_futures=True)
 
-        sources = _augment_history_sources(domain, sources)
+        sources = _augment_history_sources(domain, sources, deadline=deadline)
+        if time.monotonic() >= deadline:
+            incomplete = True
         combined_source = _merge_history_sources(domain, sources)
 
         payload = {
@@ -1951,13 +2452,15 @@ def api_check_dns_history():
             'total_records': combined_source.get('record_count', 0),
                 'provider_count': len(source_fetchers),
         }
+        if incomplete:
+            payload['note'] = f'Một số nguồn chưa kịp trả trong {DNS_HISTORY_TOTAL_TIMEOUT_SECONDS} giây — kết quả chỉ gồm các nguồn đã trả kịp.'
 
         dns_history_cache_set(cache_key, flask_json.dumps(payload))
         return jsonify(payload), 200
 
     except Exception as exc:
         logger.error(f'Exception in /api/check-dns-history: {exc}', exc_info=True)
-        return jsonify({"error": str(exc)}), 500
+        return _api_error(exc)
 
 
 @app.context_processor
@@ -1980,10 +2483,12 @@ def api_check_dns():
         data = request.get_json(silent=True) or {}
         domain = data.get('domain', '').strip().lower()
         record_types = data.get('record_types', ['A'])
-        
-        if not domain:
-            return jsonify({"error": "Domain is required"}), 400
-        
+
+        try:
+            domain = _validate_domain_format(domain)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
         domain = domain.replace('http://', '').replace('https://', '').split('/')[0]
         
         valid_types = [rt for rt in record_types if rt in RECORD_TYPES]
@@ -1994,7 +2499,7 @@ def api_check_dns():
         return jsonify(results), 200
         
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/check-dns-basic', methods=['POST'])
@@ -2005,7 +2510,10 @@ def api_check_dns_basic():
     """
     try:
         data = request.get_json(silent=True) or {}
-        domain = data.get('domain', '').strip().lower()
+        try:
+            domain = _validate_domain_format(data.get('domain', ''))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
         # Basic mode default record types: A, TXT, MX, SOA, NS
         record_types = data.get('record_types', ['A', 'TXT', 'MX', 'SOA', 'NS'])
 
@@ -2014,7 +2522,7 @@ def api_check_dns_basic():
             return jsonify(result), 400
         return jsonify(result), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/check-dns-bulk', methods=['POST'])
@@ -2030,13 +2538,22 @@ def api_check_dns_bulk():
 
         domains: list[str] = []
         seen = set()
+        invalid: dict = {}
         for item in domains_input:
             cleaned = _normalize_domain_input(item)
-            if cleaned and cleaned not in seen:
-                seen.add(cleaned)
-                domains.append(cleaned)
+            if not cleaned or cleaned in seen:
+                continue
+            seen.add(cleaned)
+            # E4: domain sai định dạng vẫn giữ trong kết quả kèm lỗi rõ,
+            # thay vì đem đi query rồi gộp thành lookup_error.
+            try:
+                _validate_domain_format(cleaned)
+            except ValueError as exc:
+                invalid[cleaned] = str(exc)
+                continue
+            domains.append(cleaned)
 
-        if not domains:
+        if not domains and not invalid:
             return jsonify({"error": "Domain list is required"}), 400
 
         # Giới hạn mỗi request để khỏi chiếm hết thread pool (frontend chia batch 60)
@@ -2045,16 +2562,22 @@ def api_check_dns_bulk():
 
         # Bulk uses the fast record set only: A, MX, NS.
         record_types = ['A', 'MX', 'NS']
-        max_workers = min(40, len(domains))
+        max_workers = min(16, len(domains)) if domains else 1
 
         ordered_results = []
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        # Không dùng `with ThreadPoolExecutor`: __exit__ gọi shutdown(wait=True)
+        # sẽ kẹt tới khi task treo xong dù result() đã timeout; pool tạo tay +
+        # shutdown(wait=False, cancel_futures=True) trả quyền ngay (mẫu đã
+        # dùng ở _pre_resolve_host). Deadline tổng 60s cho cả batch.
+        pool = ThreadPoolExecutor(max_workers=max_workers)
+        try:
             future_map = {
                 pool.submit(build_dns_basic_result, domain, record_types, False, False): domain
                 for domain in domains
             }
             results_map = {}
-            for future in as_completed(future_map):
+            _done, _not_done = wait(future_map, timeout=60)
+            for future in _done:
                 domain = future_map[future]
                 try:
                     results_map[domain] = future.result()
@@ -2067,6 +2590,19 @@ def api_check_dns_bulk():
                         "ssl": {},
                         "resolver_used": {"name": "Google Public DNS", "ip": '8.8.8.8'}
                     }
+            for future in _not_done:
+                domain = future_map[future]
+                results_map[domain] = {
+                    "domain": domain,
+                    "error": "Quá thời gian kiểm tra DNS (timeout) — thử lại với ít domain hơn.",
+                    "records": {},
+                    "dnssec": {},
+                    "ssl": {},
+                    "dns_lookup_error": True,
+                    "resolver_used": {"name": "Google Public DNS", "ip": '8.8.8.8'}
+                }
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         for domain in domains:
             result = results_map.get(domain) or {"domain": domain, "error": "No result"}
@@ -2074,6 +2610,12 @@ def api_check_dns_bulk():
             a_records = records.get('A', {}).get('records', []) if isinstance(records.get('A'), dict) else []
             mx_records = records.get('MX', {}).get('records', []) if isinstance(records.get('MX'), dict) else []
             ns_records = records.get('NS', {}).get('records', []) if isinstance(records.get('NS'), dict) else []
+            # E2: lookup_error phải xuống tới từng dòng — trước đây error=None
+            # và frontend chỉ hiện item.error nên domain lỗi tra cứu hiển thị
+            # y như "không có IP".
+            lookup_error = bool(result.get('dns_lookup_error')) or any(
+                isinstance(records.get(rt), dict) and records[rt].get('status') == 'lookup_error'
+                for rt in records)
             ordered_results.append({
                 "domain": domain,
                 "ip": a_records[0] if a_records else '-',
@@ -2081,7 +2623,16 @@ def api_check_dns_bulk():
                 "nameserver": ns_records,
                 "records": records,
                 "error": result.get('error'),
+                "lookup_error": lookup_error,
+                "dns_lookup_error": lookup_error,
                 "cached": bool(result.get('cached'))
+            })
+        # Domain sai định dạng (E4): trả về kèm lỗi rõ, không query.
+        for domain, message in invalid.items():
+            ordered_results.append({
+                "domain": domain, "ip": '-', "mx": [], "nameserver": [],
+                "records": {}, "error": message, "lookup_error": False,
+                "dns_lookup_error": False, "invalid_domain": True, "cached": False,
             })
 
         return jsonify({
@@ -2091,7 +2642,7 @@ def api_check_dns_bulk():
             "timestamp": datetime.now(timezone.utc).isoformat()
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/check-ssl-bulk', methods=['POST'])
@@ -2134,25 +2685,42 @@ def api_check_ssl_bulk():
                 "days_remaining": None,
                 "error": None,
             }
+            # E5: pre-resolve để phân biệt domain không tồn tại với timeout.
+            ok_dns, dns_err = _pre_resolve_host(domain, 443)
+            if not ok_dns:
+                result["error"] = dns_err
+                return result
             try:
                 ctx = ssl.create_default_context()
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
-                with socket.create_connection((domain, 443), timeout=3) as sock:
-                    with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
-                        cert_der = ssock.getpeercert(binary_form=True)
+                # L1 (01/12/2026): timeout 3s nằm đúng ngưỡng bắt tay TLS
+                # (đo 0,80–3,02s tới self-signed.badssl.com) nên lúc qua lúc
+                # trượt -> nâng lên 7s như check-ssl lẻ, retry 1 lần khi
+                # timeout rồi mới kết luận lỗi.
+                cert_der = None
+                last_timeout_exc = None
+                for _attempt in range(2):
+                    try:
+                        with socket.create_connection((domain, 443), timeout=7) as sock:
+                            with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
+                                cert_der = ssock.getpeercert(binary_form=True)
+                        break
+                    except (socket.timeout, TimeoutError) as exc:
+                        last_timeout_exc = exc
+                if cert_der is None:
+                    raise last_timeout_exc
 
                 result = dict(result)
                 if not cert_der:
-                    result["error"] = "No certificate presented"
-                    cache_set(cache_key, result)
+                    result["error"] = "Không có chứng chỉ được trình bày (server không gửi cert)"
                     return result
 
                 cert_obj = x509.load_der_x509_certificate(cert_der, default_backend())
 
                 issuer_cn = cert_obj.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
                 issuer_org = cert_obj.issuer.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
-                valid_to_dt = getattr(cert_obj, 'not_valid_after_utc', cert_obj.not_valid_after.replace(tzinfo=timezone.utc))
+                valid_to_dt = _cert_validity(cert_obj)[1]
 
                 result.update({
                     "issuer": issuer_cn[0].value if issuer_cn else (issuer_org[0].value if issuer_org else 'Unknown'),
@@ -2161,21 +2729,33 @@ def api_check_ssl_bulk():
                     "days_remaining": int((valid_to_dt - datetime.now(timezone.utc)).total_seconds() // 86400) if valid_to_dt else None,
                 })
             except Exception as exc:
-                result["error"] = str(exc)
+                # E6: không trả str(exc) trực tiếp ra UI.
+                result["error"] = _friendly_ssl_error(exc)
 
-            cache_set(cache_key, result)
+            # E8 (cùng họ): chỉ cache kết quả thành công, không cache lỗi.
+            if not result.get("error"):
+                cache_set(cache_key, result)
             return result
 
         ordered = []
-        with ThreadPoolExecutor(max_workers=min(40, len(domains))) as pool:
+        # Như bulk DNS: không dùng `with` (shutdown(wait=True) ở __exit__
+        # kẹt theo task treo); deadline tổng 60s cho cả batch.
+        pool = ThreadPoolExecutor(max_workers=min(16, len(domains)))
+        try:
             future_map = {pool.submit(_check_one, domain): domain for domain in domains}
             results_map = {}
-            for future in as_completed(future_map):
+            _done, _not_done = wait(future_map, timeout=60)
+            for future in _done:
                 domain = future_map[future]
                 try:
                     results_map[domain] = future.result()
                 except Exception as exc:
-                    results_map[domain] = {"domain": domain, "error": str(exc), "issuer": None, "issuer_org": None, "valid_to": None, "days_remaining": None}
+                    results_map[domain] = {"domain": domain, "error": _friendly_ssl_error(exc), "issuer": None, "issuer_org": None, "valid_to": None, "days_remaining": None}
+            for future in _not_done:
+                domain = future_map[future]
+                results_map[domain] = {"domain": domain, "error": "Quá thời gian kiểm tra SSL (timeout) — thử lại với ít domain hơn.", "issuer": None, "issuer_org": None, "valid_to": None, "days_remaining": None}
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         for domain in domains:
             ordered.append(results_map.get(domain) or {"domain": domain, "error": "No result"})
@@ -2186,7 +2766,76 @@ def api_check_ssl_bulk():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
+
+
+@app.route('/api/decode-cert', methods=['POST'])
+def api_decode_cert():
+    """Decode một certificate PEM phía server.
+
+    N1 (01/12/2026): forge 0.10.0 phía client không đọc được khóa EC
+    (``Cannot read public key. OID is not RSA.``) nên cert ECDSA — vd cert
+    thật của google.com — decode lỗi. Python ``cryptography`` đọc được
+    RSA/ECDSA/Ed25519/DSA nên decode ở đây; client gọi API này trước, chỉ
+    fallback sang forge khi server không với tới được.
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        pem = (data.get('pem') or '').strip()
+        if not pem:
+            return jsonify({"error": "Certificate PEM is required"}), 400
+        # Chỉ lấy block CERTIFICATE đầu tiên (paste có thể kèm key/chain).
+        m = re.search(
+            r'-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----', pem)
+        if not m:
+            return jsonify({"error": "Không tìm thấy block CERTIFICATE trong nội dung đã paste"}), 400
+        try:
+            cert = x509.load_pem_x509_certificate(m.group(0).encode(), default_backend())
+        except Exception:
+            return jsonify({"error": "Không parse được certificate. Kiểm tra lại định dạng PEM."}), 400
+
+        def _attrs(name):
+            out = {}
+            for attr in name:
+                oid = attr.oid
+                key = _CERT_ATTR_NAMES.get(oid.dotted_string, oid.dotted_string)
+                out.setdefault(key, attr.value)
+            return out
+
+        valid_from, valid_to = _cert_validity(cert)
+        now = datetime.now(timezone.utc)
+        days_remaining = int((valid_to - now).total_seconds() // 86400)
+
+        pub = cert.public_key()
+        key_type = _cert_key_type(pub)
+
+        sig_oid = cert.signature_algorithm_oid.dotted_string
+        sig_name = _CERT_SIG_NAMES.get(sig_oid, sig_oid)
+
+        try:
+            sans = cert.extensions.get_extension_for_class(
+                x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+        except x509.ExtensionNotFound:
+            sans = []
+
+        serial_hex = format(cert.serial_number, 'X')
+        serial_hex = serial_hex if len(serial_hex) % 2 == 0 else '0' + serial_hex
+        serial = ':'.join(serial_hex[i:i + 2] for i in range(0, len(serial_hex), 2))
+
+        return jsonify({
+            "subject": _attrs(cert.subject),
+            "issuer": _attrs(cert.issuer),
+            "not_before": valid_from.date().isoformat(),
+            "not_after": valid_to.date().isoformat(),
+            "days_remaining": days_remaining,
+            "key_type": key_type,
+            "serial": serial,
+            "signature_algorithm": sig_name,
+            "version": cert.version.value + 1,
+            "sans": sans,
+        }), 200
+    except Exception as e:
+        return _api_error(e)
 
 
 @app.route('/api/whois', methods=['POST'])
@@ -2211,7 +2860,7 @@ def api_whois():
         payload = asdict(result)
         return jsonify(payload), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/record-types', methods=['GET'])
@@ -2283,7 +2932,10 @@ def _resolve_email_auth_record(name: str, record_type: str) -> dict:
     except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
         return {'name': name, 'type': record_type, 'status': 'not_found', 'records': []}
     except Exception as exc:
-        return {'name': name, 'type': record_type, 'status': 'error', 'records': [], 'error': str(exc)}
+        # Lỗi tầng DNS (timeout/không liên lạc được resolver): ghi mã lỗi,
+        # không lộ str(e) nội bộ; caller phân biệt với 'not_found' (P1-7).
+        return {'name': name, 'type': record_type, 'status': 'error', 'records': [],
+                'error_code': _dns_error_code(exc)}
 
 
 @app.route('/api/check-email-auth', methods=['POST'])
@@ -2292,9 +2944,10 @@ def api_check_email_auth():
     """Check SPF, DKIM, DMARC and common mail-platform DNS fingerprints."""
     try:
         data = request.get_json(silent=True) or {}
-        domain = _normalize_domain_input(data.get('domain', ''))
-        if not domain:
-            return jsonify({'error': 'Domain is required'}), 400
+        try:
+            domain = _validate_domain_format(data.get('domain', ''))
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
         raw_selectors = data.get('selectors') or []
         if isinstance(raw_selectors, str):
             raw_selectors = re.split(r'[\s,]+', raw_selectors)
@@ -2308,37 +2961,68 @@ def api_check_email_auth():
         for selector in selectors:
             queries.extend([(f'dkim:{selector}', f'{selector}._domainkey.{domain}', 'TXT'), (f'dkim-cname:{selector}', f'{selector}._domainkey.{domain}', 'CNAME')])
         resolved = {}
-        with ThreadPoolExecutor(max_workers=12) as pool:
+        # Như bulk: không dùng `with` (shutdown(wait=True) ở __exit__ kẹt
+        # theo task treo); deadline tổng 60s — mỗi query đã giới hạn
+        # lifetime 6s, 63 query tối đa / 12 worker ≈ 6 lượt ≈ 36s.
+        query_by_key = {key: (name, record_type) for key, name, record_type in queries}
+        pool = ThreadPoolExecutor(max_workers=12)
+        try:
             future_map = {pool.submit(_resolve_email_auth_record, name, record_type): key for key, name, record_type in queries}
-            for future in as_completed(future_map):
+            _done, _not_done = wait(future_map, timeout=60)
+            for future in _done:
                 resolved[future_map[future]] = future.result()
+            for future in _not_done:
+                key = future_map[future]
+                name, record_type = query_by_key[key]
+                # Query quá deadline: ghi lỗi tầng DNS để caller báo
+                # lookup_error thay vì kết luận 'not_found'.
+                resolved[key] = {'name': name, 'type': record_type, 'status': 'error',
+                                 'records': [], 'error_code': 'timeout'}
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         spf = resolved.get('spf', {'records': []})
         dmarc = resolved.get('dmarc', {'records': []})
         mx = resolved.get('mx', {'records': []})
         dkim = []
+        dkim_error_selectors = set()
         for selector in selectors:
             txt_result = resolved.get(f'dkim:{selector}', {'name': f'{selector}._domainkey.{domain}', 'type': 'TXT', 'status': 'not_found', 'records': []})
             cname_result = resolved.get(f'dkim-cname:{selector}', {'name': f'{selector}._domainkey.{domain}', 'type': 'CNAME', 'status': 'not_found', 'records': []})
+            if txt_result.get('status') == 'error' and cname_result.get('status') == 'error':
+                # Cả TXT lẫn CNAME đều lỗi tầng DNS: không kết luận được gì.
+                dkim_error_selectors.add(selector)
             records = txt_result.get('records', []) + cname_result.get('records', [])
             if records:
                 dkim.append({'selector': selector, 'name': txt_result['name'], 'status': 'found', 'records': list(dict.fromkeys(records)), 'txt': txt_result, 'cname': cname_result})
         spf_records = [record for record in spf.get('records', []) if record.lower().startswith('v=spf1')]
         dmarc_records = [record for record in dmarc.get('records', []) if record.lower().startswith('v=dmarc1')]
         fingerprints = (' '.join(mx.get('records', [])) + ' ' + ' '.join(spf_records) + ' ' + ' '.join(record for item in dkim for record in item.get('records', []))).lower()
+        def _auth_status(query_result, records):
+            # Lỗi tầng DNS -> 'lookup_error', đừng kết luận 'not_found' (P1-7).
+            if (query_result or {}).get('status') == 'error':
+                return 'lookup_error'
+            return 'found' if records else 'not_found'
+
         systems = []
         for system_name, system_selectors in EMAIL_AUTH_SYSTEM_CATALOG.items():
             expected = []
             for selector in system_selectors:
+                if any(item.get('selector') == selector for item in dkim):
+                    sel_status = 'found'
+                elif selector in dkim_error_selectors:
+                    sel_status = 'lookup_error'
+                else:
+                    sel_status = 'not_found'
                 expected.append({
                     'type': 'DKIM',
                     'name': f'{selector}._domainkey.{domain}',
                     'selector': selector,
-                    'status': 'found' if any(item.get('selector') == selector for item in dkim) else 'not_found',
+                    'status': sel_status,
                     'records': next((item.get('records', []) for item in dkim if item.get('selector') == selector), []),
                 })
             expected.extend([
-                {'type': 'SPF', 'name': domain, 'status': 'found' if spf_records else 'not_found', 'records': spf_records},
-                {'type': 'DMARC', 'name': f'_dmarc.{domain}', 'status': 'found' if dmarc_records else 'not_found', 'records': dmarc_records},
+                {'type': 'SPF', 'name': domain, 'status': _auth_status(spf, spf_records), 'records': spf_records},
+                {'type': 'DMARC', 'name': f'_dmarc.{domain}', 'status': _auth_status(dmarc, dmarc_records), 'records': dmarc_records},
             ])
             found_count = sum(item['status'] == 'found' for item in expected)
             systems.append({
@@ -2350,14 +3034,35 @@ def api_check_email_auth():
             })
         raw_records = [spf, dmarc, mx] + [item['txt'] for item in dkim] + [item['cname'] for item in dkim]
         auth_count = int(bool(spf_records)) + int(bool(dmarc_records)) + int(bool(dkim))
-        return jsonify({'domain': domain, 'email_likely': bool(mx.get('records') or auth_count), 'auth_coverage': {'found': auth_count, 'total': 3, 'complete': auth_count == 3}, 'spf': {'status': 'found' if spf_records else 'not_found', 'records': spf_records, 'query': domain}, 'dmarc': {'status': 'found' if dmarc_records else 'not_found', 'records': dmarc_records, 'query': f'_dmarc.{domain}'}, 'dkim': dkim, 'mx': mx.get('records', []), 'systems': systems, 'raw_records': raw_records, 'selectors_checked': selectors, 'timestamp': datetime.now(timezone.utc).isoformat()}), 200
+        # Cả 3 truy vấn gốc (SPF/DMARC/MX) đều lỗi tầng DNS -> toàn bộ kết
+        # luận "not found" đều vô nghĩa: báo cờ để frontend hiện banner.
+        core_errors = [key for key, result in (('spf', spf), ('dmarc', dmarc), ('mx', mx))
+                       if result.get('status') == 'error']
+        dns_lookup_error = len(core_errors) == 3
+        # E1: backend trả mx status 'error' nhưng frontend chỉ nhận riêng
+        # 'lookup_error' -> mọi status khác đều render 'Not found'. Thống nhất
+        # từ vựng: 'error' tầng DNS => 'lookup_error' ở mọi nơi.
+        mx_status = mx.get('status', 'found' if mx.get('records') else 'not_found')
+        if mx_status == 'error':
+            mx_status = 'lookup_error'
+        return jsonify({'domain': domain, 'email_likely': bool(mx.get('records') or auth_count), 'auth_coverage': {'found': auth_count, 'total': 3, 'complete': auth_count == 3}, 'spf': {'status': _auth_status(spf, spf_records), 'records': spf_records, 'query': domain}, 'dmarc': {'status': _auth_status(dmarc, dmarc_records), 'records': dmarc_records, 'query': f'_dmarc.{domain}'}, 'dkim': dkim, 'mx': mx.get('records', []), 'mx_status': mx_status, 'dkim_error_selectors': sorted(dkim_error_selectors), 'dns_lookup_error': dns_lookup_error, 'lookup_error_detail': core_errors, 'systems': systems, 'raw_records': raw_records, 'selectors_checked': selectors, 'timestamp': datetime.now(timezone.utc).isoformat()}), 200
     except Exception as exc:
-        logger.error('Exception in /api/check-email-auth: %s', exc, exc_info=True)
-        return jsonify({'error': str(exc)}), 500
+        return _api_error(exc, 'EMAIL_AUTH_ERROR')
 
 
 # ==== [MAIL TEST] SMTP / POP3 / IMAP connection + auth test ====
 MAIL_TEST_TIMEOUT = max(3, int(os.environ.get('MAIL_TEST_TIMEOUT_SECONDS', '12')))
+# Tổng ngân sách cho một lần gọi /api/mail-test: MAIL_TEST_TIMEOUT chỉ là
+# timeout cho từng thao tác socket (connect, đọc banner, EHLO, login...),
+# mỗi giao thức chạy nhiều bước nối tiếp nên một server trả chậm từng bước
+# vẫn kéo một giao thức lên tới ~23s (banner 11s + lệnh sau 12s) dù 3 giao
+# thức đã chạy song song. Ngân sách tổng chặn response ở mức này; giao thức
+# chưa xong được báo timeout từng phần (giữ nguyên shape JSON), task nền tự
+# kết thúc khi socket timeout của nó tới.
+MAIL_TEST_TOTAL_TIMEOUT = max(
+    MAIL_TEST_TIMEOUT + 3,
+    int(os.environ.get('MAIL_TEST_TOTAL_TIMEOUT_SECONDS', '15')),
+)
 MAIL_TEST_DEFAULT_PORTS = {
     'smtp': {'ssl': 465, 'starttls': 587, 'none': 25},
     'pop': {'ssl': 995, 'starttls': 110, 'none': 110},
@@ -3048,7 +3753,10 @@ def api_mail_test():
         smtp_to = _mail_test_clean_header(smtp_options.get('to')) or username
 
         results = []
-        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        finished = set()
+        request_started = time.perf_counter()
+        pool = ThreadPoolExecutor(max_workers=len(tasks))
+        try:
             future_map = {
                 pool.submit(
                     _mail_test_protocol,
@@ -3058,8 +3766,42 @@ def api_mail_test():
                 ): protocol
                 for protocol, config in tasks
             }
-            for future in as_completed(future_map):
-                results.append(future.result())
+            try:
+                for future in as_completed(future_map, timeout=MAIL_TEST_TOTAL_TIMEOUT):
+                    finished.add(future_map[future])
+                    results.append(future.result())
+            except TimeoutError:
+                # Hết ngân sách tổng: giao thức còn kẹt được báo timeout
+                # từng phần bên dưới thay vì chờ thêm.
+                pass
+            for protocol, config in tasks:
+                if protocol in finished:
+                    continue
+                details = {'port': config['port'], 'security': config['security'], 'logs': []}
+                _mail_test_log(
+                    details, 'error', 'fail',
+                    f'Quá thời gian test {protocol.upper()} sau {MAIL_TEST_TOTAL_TIMEOUT}s.',
+                    request_started,
+                )
+                results.append({
+                    'ok': False,
+                    'stage': 'error',
+                    'message': (
+                        f'Quá thời gian test {protocol.upper()} '
+                        f'sau {MAIL_TEST_TOTAL_TIMEOUT}s. '
+                        'Server phản hồi quá chậm hoặc không phản hồi.'
+                    ),
+                    'details': details,
+                    'protocol': protocol,
+                    'server': server,
+                    'port': config['port'],
+                    'security': config['security'],
+                    'duration_ms': max(0, int((time.perf_counter() - request_started) * 1000)),
+                })
+        finally:
+            # Không chờ task còn kẹt trong socket timeout (tối đa thêm
+            # MAIL_TEST_TIMEOUT): trả response ngay, thread nền tự kết thúc.
+            pool.shutdown(wait=False, cancel_futures=True)
 
         order = {'smtp': 0, 'pop': 1, 'imap': 2}
         results.sort(key=lambda item: order.get(item.get('protocol'), 9))
@@ -3079,6 +3821,78 @@ def api_mail_test():
         return jsonify({'error': f'Lỗi test mail: {type(exc).__name__}: {exc}'}), 500
 
 
+def _friendly_ssl_error(exc) -> str:
+    """E6: map exception thô (vd '_ssl.c:983...', '[Errno 104]...') sang thông
+    báo thân thiện, không lộ chi tiết nội bộ / tên file C / errno."""
+    if isinstance(exc, socket.gaierror):
+        return 'Không phân giải được domain (domain không tồn tại hoặc DNS lỗi)'
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return 'Quá thời gian kết nối (timeout) — server không phản hồi kịp'
+    if isinstance(exc, ConnectionRefusedError):
+        return 'Kết nối bị từ chối (port 443 không mở)'
+    if isinstance(exc, ConnectionResetError):
+        return 'Kết nối bị đặt lại bởi server (connection reset)'
+    if isinstance(exc, ssl.SSLError):
+        return 'Lỗi bắt tay TLS (handshake) — server không hoàn tất SSL'
+    if isinstance(exc, OSError):
+        return 'Không kết nối được tới server (lỗi mạng)'
+    return 'Không kiểm tra được SSL (lỗi kết nối)'
+
+
+def _doh_nxdomain(domain: str):
+    """DoH cross-check (dns.google/resolve, type A): True = NXDOMAIN chắc
+    chắn (Status 3), False = có Answer, None = không kết luận được
+    (lỗi mạng/HTTP/NODATA). Dùng khi DNS máy local trả IP wildcard
+    (198.18.68.x) cho cả tên không tồn tại — lúc đó getaddrinfo luôn
+    "thành công" nên _pre_resolve_host không phát hiện được (L6, 01/12).
+    Chỉ kết quả True mới được dùng để kết luận; mọi trường hợp còn lại
+    fail-open về kết quả resolve local."""
+    try:
+        resp = _DOH_HTTP.get(
+            "https://dns.google/resolve",
+            params={'name': domain, 'type': 'A'}, timeout=3)
+        if resp.status_code != 200:
+            return None
+        j = resp.json() or {}
+        if j.get('Status') == 3:
+            return True
+        if j.get('Status') == 0 and j.get('Answer'):
+            return False
+        return None
+    except Exception:
+        return None
+
+
+def _pre_resolve_host(domain: str, port: int = 443, timeout: float = 5.0):
+    """E5: pre-resolve DNS trước khi connect. Trả (True, None) nếu resolve
+    được, (False, message) nếu gaierror/timeout. Tách riêng bước resolve để
+    'domain không tồn tại' không bị báo nhầm thành 'Connection timed out'
+    khi create_connection stall tới hết timeout."""
+    def _do_resolve():
+        return socket.getaddrinfo(domain, port, type=socket.SOCK_STREAM)
+    # Không dùng `with ThreadPoolExecutor(...)`: khi getaddrinfo treo,
+    # fut.result(timeout) hết hạn nhưng __exit__ gọi shutdown(wait=True)
+    # và kẹt luôn thread request tới khi getaddrinfo tự trả về.
+    # shutdown(wait=False) trả quyền điều khiển ngay; thread treo chạy nền
+    # rồi tự kết thúc, không chặn request.
+    pool = ThreadPoolExecutor(max_workers=1)
+    fut = pool.submit(_do_resolve)
+    try:
+        fut.result(timeout=timeout)
+        # L6 (01/12): DNS máy ảo trả IP wildcard cho cả tên không tồn tại
+        # nên getaddrinfo thành công không chứng minh domain tồn tại —
+        # đối chiếu DoH; chỉ NXDOMAIN chắc chắn mới kết luận không tồn tại.
+        if _doh_nxdomain(domain):
+            return False, 'Domain not found'
+        return True, None
+    except socket.gaierror:
+        return False, 'Domain not found'
+    except Exception:
+        return False, 'Không phân giải được domain (DNS timeout hoặc lỗi DNS)'
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def _check_ssl_port(domain: str, port: int) -> dict:
     """Kiểm tra nhanh certificate trên một port (không lấy chain/full details)."""
     summary = {
@@ -3091,6 +3905,7 @@ def _check_ssl_port(domain: str, port: int) -> dict:
         'subject': None,
         'matched': False,
         'error': None,
+        'error_code': None,
     }
     try:
         context = ssl.create_default_context()
@@ -3103,10 +3918,7 @@ def _check_ssl_port(domain: str, port: int) -> dict:
             summary['error'] = 'Không lấy được certificate'
             return summary
         certificate = x509.load_der_x509_certificate(cert_der, default_backend())
-        valid_from = getattr(certificate, 'not_valid_before_utc',
-                             certificate.not_valid_before.replace(tzinfo=timezone.utc))
-        valid_to = getattr(certificate, 'not_valid_after_utc',
-                           certificate.not_valid_after.replace(tzinfo=timezone.utc))
+        valid_from, valid_to = _cert_validity(certificate)
         now_utc = datetime.now(timezone.utc)
         issuer_cn = certificate.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
         issuer_org = certificate.issuer.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
@@ -3135,10 +3947,15 @@ def _check_ssl_port(domain: str, port: int) -> dict:
         })
     except socket.timeout:
         summary['error'] = 'Timeout'
+        summary['error_code'] = 'timeout'
     except ConnectionRefusedError:
         summary['error'] = 'Connection refused'
+        summary['error_code'] = 'refused'
     except Exception as exc:
-        summary['error'] = str(exc)
+        # E11: port không phục vụ SSL (vd đóng port / không TLS) thì ghi rõ
+        # 'no_ssl' để frontend hiện 'Không phục vụ SSL' thay vì 'Fail/Timeout'.
+        summary['error'] = _friendly_ssl_error(exc)
+        summary['error_code'] = 'no_ssl'
     return summary
 
 
@@ -3147,13 +3964,30 @@ def api_check_ssl():
     """Check SSL certificate for a domain"""
     try:
         data = request.get_json(silent=True) or {}
-        domain = data.get('domain', '').strip().lower()
-        
-        if not domain:
-            return jsonify({"error": "Domain is required"}), 400
-        
-        # Clean domain
-        domain = domain.replace('http://', '').replace('https://', '').split('/')[0].split(':')[0]
+        try:
+            domain = _validate_domain_format(data.get('domain', ''))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        # E5: pre-resolve DNS trước khi connect — domain không tồn tại thì
+        # báo 'Domain not found' ngay thay vì stall 7s rồi 'Connection timed out'.
+        _dns_ok, _dns_err = _pre_resolve_host(domain, 443)
+        if not _dns_ok:
+            return jsonify({
+                "domain": domain, "requested_domain": domain, "valid": False,
+                "issuer": None, "issuer_org": None, "subject": None,
+                "subject_alt_names": [], "presented_names": [], "matched_name": None,
+                "valid_from": None, "valid_to": None, "days_remaining": None,
+                "serial_number": None, "signature_algorithm": None, "version": None,
+                "redirect_detected": False, "redirect_chain": [], "final_url": None,
+                "final_host": None, "error": _dns_err,
+                "port_checks": [
+                    {"port": port, "ok": False, "valid": False, "days_remaining": None,
+                     "valid_to": None, "issuer": None, "subject": None, "matched": False,
+                     "error": _dns_err, "error_code": "dns"}
+                    for port in [443, 465, 993, 995, 1000, 2083, 2096]
+                ],
+            }), 200
         
         result = {
             "domain": domain,
@@ -3177,7 +4011,18 @@ def api_check_ssl():
             "final_host": None,
             "error": None
         }
-        
+
+        # Chạy 7 port check SONG SONG với main fetch (chúng độc lập nhau) để
+        # tổng thời gian giảm: trước đây port check chạy nối tiếp sau main
+        # fetch nên cộng thêm ~3s. Pool được gom kết quả ở cuối hàm, kể cả
+        # khi main fetch lỗi sớm — port check không bị bỏ sót hay treo.
+        ssl_ports = [443, 465, 993, 995, 1000, 2083, 2096]
+        _port_pool = ThreadPoolExecutor(max_workers=len(ssl_ports))
+        _port_futures = {
+            _port_pool.submit(_check_ssl_port, domain, port): port
+            for port in ssl_ports
+        }
+
         try:
             def _collect_redirect_info(host: str) -> dict:
                 urls = [f"https://{host}", f"http://{host}"]
@@ -3256,23 +4101,39 @@ def api_check_ssl():
             last_handshake_error = None
             tls_profile = None
 
-            for context, profile in _build_tls_contexts():
+            # Retry 1 lần khi socket.timeout: mỗi lần thử resolve DNS mới +
+            # socket mới; chỉ khi lần thứ 2 vẫn timeout mới báo
+            # 'Connection timed out' (except socket.timeout bên ngoài).
+            for _tls_attempt in range(2):
+                _tls_timed_out = False
                 try:
-                    with socket.create_connection((domain, 443), timeout=7) as sock:
-                        with context.wrap_socket(sock, server_hostname=domain) as ssock:
-                            cert_der = ssock.getpeercert(binary_form=True)
-                            if hasattr(ssock, 'get_unverified_chain'):
-                                try:
-                                    chain_der = list(ssock.get_unverified_chain() or [])
-                                except Exception:
-                                    chain_der = []
-                            if not chain_der and cert_der:
-                                chain_der = [cert_der]
-                            tls_profile = profile
-                            break
-                except ssl.SSLError as handshake_err:
-                    last_handshake_error = handshake_err
-                    continue
+                    socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
+                except Exception:
+                    pass
+                for context, profile in _build_tls_contexts():
+                    try:
+                        with socket.create_connection((domain, 443), timeout=7) as sock:
+                            with context.wrap_socket(sock, server_hostname=domain) as ssock:
+                                cert_der = ssock.getpeercert(binary_form=True)
+                                if hasattr(ssock, 'get_unverified_chain'):
+                                    try:
+                                        chain_der = list(ssock.get_unverified_chain() or [])
+                                    except Exception:
+                                        chain_der = []
+                                if not chain_der and cert_der:
+                                    chain_der = [cert_der]
+                                tls_profile = profile
+                                break
+                    except socket.timeout:
+                        _tls_timed_out = True
+                        break
+                    except ssl.SSLError as handshake_err:
+                        last_handshake_error = handshake_err
+                        continue
+                if cert_der or not _tls_timed_out:
+                    break
+                if _tls_attempt == 1:
+                    raise socket.timeout('timed out')
 
             if not cert_der:
                 if last_handshake_error:
@@ -3293,8 +4154,7 @@ def api_check_ssl():
             now_utc = datetime.now(timezone.utc)
 
             def _certificate_summary(certificate: x509.Certificate, index: int) -> dict:
-                cert_valid_from = getattr(certificate, 'not_valid_before_utc', certificate.not_valid_before.replace(tzinfo=timezone.utc))
-                cert_valid_to = getattr(certificate, 'not_valid_after_utc', certificate.not_valid_after.replace(tzinfo=timezone.utc))
+                cert_valid_from, cert_valid_to = _cert_validity(certificate)
                 cert_subject_cn = certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
                 cert_subject_org = certificate.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
                 cert_issuer_cn = certificate.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
@@ -3368,8 +4228,7 @@ def api_check_ssl():
             if not parsed_chain:
                 parsed_chain = [_certificate_summary(cert_obj, 0)]
 
-            valid_from = getattr(cert_obj, 'not_valid_before_utc', cert_obj.not_valid_before.replace(tzinfo=timezone.utc))
-            valid_to = getattr(cert_obj, 'not_valid_after_utc', cert_obj.not_valid_after.replace(tzinfo=timezone.utc))
+            valid_from, valid_to = _cert_validity(cert_obj)
 
             issuer_cn = cert_obj.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
             issuer_org = cert_obj.issuer.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
@@ -3440,24 +4299,25 @@ def api_check_ssl():
             result["error"] = "Domain not found"
         except ConnectionRefusedError:
             result["error"] = "Connection refused (port 443)"
-        except Exception as e:
-            result["error"] = str(e)
+        except Exception:
+            result["error"] = "Không kiểm tra được cổng SSL (lỗi kết nối)"
 
-        # Kiểm tra nhanh certificate trên nhiều port phổ biến.
-        ssl_ports = [443, 465, 993, 995, 1000, 2083, 2096]
+        # Gom kết quả port check đã chạy song song với main fetch ở trên.
+        # future.result() chờ nốt phần còn chạy (tối đa ~3s timeout mỗi
+        # port) nên main fetch lỗi sớm cũng vẫn có đủ port_checks.
         try:
-            with ThreadPoolExecutor(max_workers=len(ssl_ports)) as pool:
-                futures = {pool.submit(_check_ssl_port, domain, port): port for port in ssl_ports}
-                port_results = [future.result() for future in futures]
+            port_results = [future.result() for future in _port_futures]
             port_results.sort(key=lambda item: item['port'])
             result['port_checks'] = port_results
         except Exception:
             result['port_checks'] = []
+        finally:
+            _port_pool.shutdown(wait=False)
 
         return jsonify(result), 200
 
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/check-host', methods=['POST'])
@@ -3492,7 +4352,23 @@ def api_check_host():
         ip_pattern = re.compile(r'^(\d{1,3}\.){3}\d{1,3}$')
         is_ip = ip_pattern.match(host)
 
+        def _doh_first_answer(name: str, rtype: str) -> Optional[str]:
+            """Tra cứu DNS qua DoH (dns.google) — fallback khi UDP/53 bị chặn."""
+            try:
+                resp = _DOH_HTTP.get(
+                    "https://dns.google/resolve",
+                    params={'name': name, 'type': rtype}, timeout=3)
+                if resp.status_code != 200:
+                    return None
+                answers = (resp.json() or {}).get('Answer') or []
+                if answers:
+                    return str(answers[0].get('data') or '').rstrip('.') or None
+                return None
+            except Exception:
+                return None
+
         def _reverse_dns_lookup(ip_value: str) -> Optional[str]:
+            # 1) dnspython UDP tới 8.8.8.8/1.1.1.1
             try:
                 rev_name = dns.reversename.from_address(ip_value)
                 resolver = dns.resolver.Resolver(configure=False)
@@ -3502,9 +4378,26 @@ def api_check_host():
                 resolver.lifetime = 3
                 answers = resolver.resolve(rev_name, 'PTR')
                 ptr = str(answers[0]).rstrip('.') if answers else None
-                return ptr or None
+                if ptr:
+                    return ptr
             except Exception:
-                return None
+                pass
+            # 2) DoH (dns.google) — UDP/53 bị chặn trên máy này nên PTR hay fail
+            ptr = _doh_first_answer(str(dns.reversename.from_address(ip_value)), 'PTR')
+            if ptr:
+                return ptr
+            # 3) trường `reverse` của ip-api.com
+            try:
+                resp = requests.get(
+                    f"http://ip-api.com/json/{ip_value}?fields=status,reverse",
+                    timeout=3)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if data.get('status') == 'success':
+                        return (data.get('reverse') or '').rstrip('.') or None
+            except Exception:
+                pass
+            return None
 
         try:
             if is_ip:
@@ -3521,42 +4414,62 @@ def api_check_host():
                     resolver.lifetime = 2
                     answers = resolver.resolve(host, 'A')
                     result["ip"] = str(answers[0])
-                except:
-                    result["error"] = "Cannot resolve domain"
-                    return jsonify(result), 200
+                except (dns.exception.DNSException, OSError):
+                    # UDP/53 có thể bị chặn — thử DoH trước khi báo lỗi
+                    doh_ip = _doh_first_answer(host, 'A')
+                    if doh_ip:
+                        result["ip"] = doh_ip
+                    else:
+                        result["error"] = "Cannot resolve domain"
+                        return jsonify(result), 200
             
             # Get hosting details via HTTPS endpoint.
             if result["ip"]:
+                # ipwho.is timeout 3s quá chặt cho kết nối lạnh qua proxy —
+                # tăng lên 8s và retry 1 lần khi timeout.
+                ip_data = None
+                for _attempt in range(2):
+                    try:
+                        resp = requests.get(
+                            f"https://ipwho.is/{result['ip']}",
+                            timeout=8
+                        )
+                        if resp.status_code == 200:
+                            ip_data = resp.json()
+                        break
+                    except requests.exceptions.Timeout:
+                        continue
+                    except (requests.exceptions.RequestException, ValueError, KeyError):
+                        break
                 try:
-                    resp = requests.get(
-                        f"https://ipwho.is/{result['ip']}",
-                        timeout=3
-                    )
-                    if resp.status_code == 200:
-                        ip_data = resp.json()
-                        if ip_data.get('success') is True:
-                            conn = ip_data.get('connection', {}) or {}
-                            result["provider"] = conn.get('isp', '')
-                            result["org"] = conn.get('org', '')
-                            result["asn"] = conn.get('asn', '')
-                            result["country"] = ip_data.get('country', '')
-                            result["city"] = ip_data.get('city', '')
-                            result["region"] = ip_data.get('region', '')
-
-                            reverse = _reverse_dns_lookup(result["ip"])
-                            result["reverse_dns"] = reverse
-                            if is_ip and reverse:
-                                result["hostname"] = reverse
-                except:
+                    if isinstance(ip_data, dict) and ip_data.get('success') is True:
+                        conn = ip_data.get('connection', {}) or {}
+                        result["provider"] = conn.get('isp', '')
+                        result["org"] = conn.get('org', '')
+                        result["asn"] = conn.get('asn', '')
+                        result["country"] = ip_data.get('country', '')
+                        result["city"] = ip_data.get('city', '')
+                        result["region"] = ip_data.get('region', '')
+                except (ValueError, KeyError):
                     pass
+                # PTR/reverse DNS: chạy độc lập với ipwho.is để hostname
+                # vẫn có khi ipwho.is lỗi.
+                reverse = _reverse_dns_lookup(result["ip"])
+                result["reverse_dns"] = reverse
+                if reverse:
+                    # hostname thống nhất = PTR đầy đủ khi có
+                    result["hostname"] = reverse
+                elif is_ip:
+                    result["hostname"] = None
+                # nhập domain mà không có PTR thì hostname giữ nguyên domain
                     
-        except Exception as e:
-            result["error"] = str(e)
-        
+        except Exception:
+            result["error"] = "Không kiểm tra được host (lỗi nội bộ)"
+
         return jsonify(result), 200
         
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 # ============================================================
@@ -3823,9 +4736,11 @@ def _save_persisted_acme_accounts():
 
 
 
-def _get_acme_client(email: str, provider: str = 'letsencrypt') -> tuple:
+def _get_acme_client(email: str, provider: str = 'letsencrypt', eab_kid: str = '', eab_hmac: str = '') -> tuple:
     """Create or reuse an ACME client with cached account key and registration per provider.
     Supports: letsencrypt, zerossl (EAB), sslcom (EAB).
+    F2: EAB lấy theo thứ tự: giá trị user nhập trên UI (request) -> env ->
+    local_secrets.json. Không log/giá trị EAB không được lưu vào session/store.
     """
     directory_url = ACME_PROVIDER_DIRECTORIES.get(provider, LETSENCRYPT_DIRECTORY)
     _load_persisted_acme_accounts()
@@ -3850,23 +4765,27 @@ def _get_acme_client(email: str, provider: str = 'letsencrypt') -> tuple:
         new_reg_kwargs: dict = dict(email=email, terms_of_service_agreed=True)
         # ZeroSSL requires External Account Binding (EAB)
         if provider == 'zerossl':
-            if not (ZEROSSL_EAB_KID and ZEROSSL_EAB_HMAC_KEY):
-                raise ValueError("Thiếu ZEROSSL_EAB_KID / ZEROSSL_EAB_HMAC_KEY (env hoặc local_secrets.json)")
+            kid = (eab_kid or '').strip() or ZEROSSL_EAB_KID
+            hmac = (eab_hmac or '').strip() or ZEROSSL_EAB_HMAC_KEY
+            if not (kid and hmac):
+                raise ValueError("Thiếu EAB của ZeroSSL (KID/HMAC). Nhập EAB trên tab Free SSL (lấy ở dashboard ZeroSSL) hoặc cấu hình ZEROSSL_EAB_KID / ZEROSSL_EAB_HMAC_KEY trên server (env hoặc local_secrets.json).")
             eab = acme_messages.ExternalAccountBinding.from_data(
                 account_public_key=account_key.public_key(),
-                kid=ZEROSSL_EAB_KID,
-                hmac_key=ZEROSSL_EAB_HMAC_KEY,
+                kid=kid,
+                hmac_key=hmac,
                 directory=directory,
             )
             new_reg_kwargs['external_account_binding'] = eab
         # SSL.com also requires External Account Binding (EAB)
         elif provider == 'sslcom':
-            if not SSLCOM_EAB_KID or not SSLCOM_EAB_HMAC_KEY or '...' in SSLCOM_EAB_HMAC_KEY:
-                raise ValueError("SSL.com EAB chưa đầy đủ. Cập nhật SSLCOM_EAB_KID và SSLCOM_EAB_HMAC_KEY (env hoặc local_secrets.json).")
+            kid = (eab_kid or '').strip() or SSLCOM_EAB_KID
+            hmac = (eab_hmac or '').strip() or SSLCOM_EAB_HMAC_KEY
+            if not kid or not hmac or '...' in hmac:
+                raise ValueError("SSL.com EAB chưa đầy đủ. Nhập EAB trên tab Free SSL (lấy ở dashboard SSL.com) hoặc cập nhật SSLCOM_EAB_KID và SSLCOM_EAB_HMAC_KEY trên server (env hoặc local_secrets.json).")
             eab = acme_messages.ExternalAccountBinding.from_data(
                 account_public_key=account_key.public_key(),
-                kid=SSLCOM_EAB_KID,
-                hmac_key=SSLCOM_EAB_HMAC_KEY,
+                kid=kid,
+                hmac_key=hmac,
                 directory=directory,
             )
             new_reg_kwargs['external_account_binding'] = eab
@@ -3945,10 +4864,14 @@ def _generate_csr_pem(domain: str, sans: list, private_key_pem: bytes) -> bytes:
     all_domains = list(dict.fromkeys([domain] + [s for s in sans if s and s != domain]))
     for d in all_domains:
         alt_names.append(x509.DNSName(d))
+    # F9: CN giới hạn 64 ký tự (cryptography) — domain 65-253 ký tự hợp lệ
+    # theo DNS trước đây không bao giờ cấp được. CA (LE) đã bỏ qua CN, chỉ
+    # dùng SAN nên CN cắt ngắn 64 ký tự là đủ; SAN vẫn mang domain đầy đủ.
+    csr_cn = domain if len(domain) <= 64 else domain[:64]
     builder = (
         x509.CertificateSigningRequestBuilder()
         .subject_name(x509.Name([
-            x509.NameAttribute(NameOID.COMMON_NAME, domain),
+            x509.NameAttribute(NameOID.COMMON_NAME, csr_cn),
         ]))
         .add_extension(
             x509.SubjectAlternativeName(alt_names),
@@ -4008,18 +4931,38 @@ def _normalize_identifier(raw_identifier: str) -> str:
     if '..' in host:
         raise ValueError(f"Invalid domain (double dots): {raw_identifier}")
 
+    # F10: kiểm tra độ dài label / ký tự / gạch ngang TRƯỚC khi encode idna —
+    # trước đây codec idna ném lỗi trước nên label 64 ký tự bị báo sai thành
+    # 'Invalid internationalized domain'.
+    for label in host.split('.'):
+        if not label:
+            raise ValueError(f"Invalid domain label in: {raw_identifier}")
+        if len(label) > 63:
+            raise ValueError(f"Domain label too long (tối đa 63 ký tự): {label} trong {raw_identifier}")
+        if label.startswith('-') or label.endswith('-'):
+            raise ValueError(f"Invalid hyphen position in: {raw_identifier}")
+        if not re.fullmatch(r'[a-z0-9-]+', label, flags=re.IGNORECASE):
+            # Ký tự không ASCII: để idna xử lý (IDN); ký tự lạ khác báo luôn.
+            if not any(ord(c) > 127 for c in label):
+                raise ValueError(f"Invalid characters in: {raw_identifier}")
+
     # IDN support (unicode -> punycode)
     try:
         host_ascii = host.encode('idna').decode('ascii')
     except Exception:
         raise ValueError(f"Invalid internationalized domain: {raw_identifier}")
 
+    # F9: tổng độ dài domain tối đa 253 ký tự (DNS) — kiểm tra ở đây để
+    # domain dài không lọt tới bước CSR mới vỡ với lỗi khó hiểu của cryptography.
+    if len(host_ascii) > 253:
+        raise ValueError(f"Domain quá dài ({len(host_ascii)} ký tự, tối đa 253): {raw_identifier}")
+
     labels = host_ascii.split('.')
     for label in labels:
         if not label:
             raise ValueError(f"Invalid domain label in: {raw_identifier}")
         if len(label) > 63:
-            raise ValueError(f"Domain label too long in: {raw_identifier}")
+            raise ValueError(f"Domain label too long (tối đa 63 ký tự): {label} trong {raw_identifier}")
         if label.startswith('-') or label.endswith('-'):
             raise ValueError(f"Invalid hyphen position in: {raw_identifier}")
         if not re.fullmatch(r'[a-z0-9-]+', label):
@@ -4322,8 +5265,8 @@ def _extract_cert_summary(cert_pem: str) -> dict:
         summary.update({
             "subject": cert.subject.rfc4514_string(),
             "issuer": cert.issuer.rfc4514_string(),
-            "valid_from": cert.not_valid_before.strftime('%Y-%m-%d %H:%M:%S'),
-            "valid_to": cert.not_valid_after.strftime('%Y-%m-%d %H:%M:%S'),
+            "valid_from": _cert_validity(cert)[0].strftime('%Y-%m-%d %H:%M:%S'),
+            "valid_to": _cert_validity(cert)[1].strftime('%Y-%m-%d %H:%M:%S'),
             "serial_number": str(cert.serial_number),
         })
     except Exception:
@@ -4333,7 +5276,10 @@ def _extract_cert_summary(cert_pem: str) -> dict:
 
 def _request_public_dns_cache_clear(dns_name: str) -> List[dict]:
     """
-    Best-effort refresh request to public DNS resolvers (parallelized).
+    F5: tên cũ gây hiểu lầm — hàm này KHÔNG flush/purge cache của Google hay
+    Cloudflare (họ không có API flush công khai kiểu này). Nó chỉ tra cứu lại
+    bản ghi TXT từ DNS công cộng để xem bản ghi đã lan truyền chưa. 'ok' =
+    'tra cứu được (resolver trả lời)', không phải 'cache đã được làm mới'.
     """
     def _query_single_target(target: dict) -> dict:
         provider = target.get("provider")
@@ -4348,7 +5294,7 @@ def _request_public_dns_cache_clear(dns_name: str) -> List[dict]:
             "dns_query": "skipped",
             "doh_query": "skipped",
             "ok": False,
-            "note": "Best-effort refresh request sent",
+            "note": "Chỉ tra cứu lại từ DNS công cộng (không flush cache của resolver).",
         }
 
         # 1) Direct DNS query to target resolver
@@ -4387,8 +5333,31 @@ def _request_public_dns_cache_clear(dns_name: str) -> List[dict]:
         entry["ok"] = entry["dns_query"] == "ok" or entry["doh_query"] == "ok"
         return entry
 
-    with ThreadPoolExecutor(max_workers=len(DNS_CACHE_CLEAR_TARGETS)) as pool:
-        return list(pool.map(_query_single_target, DNS_CACHE_CLEAR_TARGETS))
+    # pool.map() không timeout + `with` shutdown(wait=True) sẽ kẹt theo
+    # task treo; mỗi target đã giới hạn DNS 1.2s + DoH 1.8s nên deadline
+    # tổng 10s là đủ — target quá hạn ghi fail/timeout thay vì treo.
+    pool = ThreadPoolExecutor(max_workers=len(DNS_CACHE_CLEAR_TARGETS))
+    try:
+        future_map = {pool.submit(_query_single_target, target): target
+                      for target in DNS_CACHE_CLEAR_TARGETS}
+        _done, _not_done = wait(future_map, timeout=10)
+        results = {}
+        for future in _done:
+            results[id(future_map[future])] = future.result()
+        for future in _not_done:
+            target = future_map[future]
+            results[id(target)] = {
+                "provider": target.get("provider"),
+                "resolver": target.get("label"),
+                "dns_name": dns_name,
+                "dns_query": "fail: timeout (quá thời gian tra cứu)",
+                "doh_query": "fail: timeout (quá thời gian tra cứu)",
+                "ok": False,
+                "note": "Chỉ tra cứu lại từ DNS công cộng (không flush cache của resolver).",
+            }
+        return [results[id(target)] for target in DNS_CACHE_CLEAR_TARGETS]
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _extract_acme_error_payload(err: Exception) -> dict:
@@ -4425,6 +5394,10 @@ def _map_acme_error_message(acme_error: dict) -> str:
     err_type = (acme_error or {}).get("type", "").lower()
     detail = (acme_error or {}).get("detail", "Lỗi ACME").strip()
 
+    if "rejectedidentifier" in err_type or "rejectedidentifier" in detail.lower():
+        return ("Nhà cung cấp SSL từ chối cấp cho domain này theo chính sách "
+                "(vd domain ví dụ/dự trữ như example.com, hoặc domain giá trị cao). "
+                "Hãy dùng domain thật của bạn.")
     if "caa" in err_type or "caa" in detail.lower():
         return "Domain chặn SSL (CAA). Kiểm tra lại CAA record."
     if "dns" in err_type or "nxdomain" in detail.lower():
@@ -4433,10 +5406,24 @@ def _map_acme_error_message(acme_error: dict) -> str:
         return "Vượt giới hạn cấp phát. Hãy thử lại sau."
     if "malformed" in err_type:
         return "Request không hợp lệ (malformed). Kiểm tra lại trạng thái challenge/order."
-    return detail
+    if "unauthorized" in err_type:
+        return "Xác thực thất bại: CA không xác minh được quyền sở hữu domain. Kiểm tra lại bản ghi xác thực."
+    if "badnonce" in err_type:
+        return "Lỗi phiên làm việc với CA (bad nonce). Hãy thử lại."
+    # Cắt ngắn detail thô của thư viện ACME (trước đây cả khối ~1000 ký tự
+    # tiếng Anh lọt nguyên văn ra UI, lặp 3 lần).
+    short = detail.strip()
+    if len(short) > 300:
+        short = short[:300].rstrip() + "…"
+    return short or "Lỗi từ nhà cung cấp SSL."
 
 
-def _resolve_caa_records(domain: str) -> List[str]:
+def _resolve_caa_records(domain: str) -> tuple:
+    """F3: trả (records, lookup_error). Trước đây trả [] cho cả 2 trường hợp
+    'không có CAA' và 'tra cứu lỗi' -> _check_caa_policy fail-open, domain bị
+    CAA cấm (vd google.com chỉ cho pki.goog) vẫn lọt qua. DoH timeout tăng
+    0.6s -> 2.5s vì độ trễ thực qua proxy ~1.0s. Chỉ NoAnswer/NXDOMAIN mới
+    là 'không có CAA' dứt khoát."""
     records: List[str] = []
     # 1. Thử local resolver trước (cực nhanh nếu có DNS cục bộ)
     try:
@@ -4447,9 +5434,9 @@ def _resolve_caa_records(domain: str) -> List[str]:
         for rdata in answers:
             records.append(str(rdata))
         if records:
-            return list(dict.fromkeys(records))
+            return list(dict.fromkeys(records)), False
     except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-        return []
+        return [], False
     except Exception:
         pass
 
@@ -4458,17 +5445,19 @@ def _resolve_caa_records(domain: str) -> List[str]:
         resp = _DOH_HTTP.get(
             "https://dns.google/resolve",
             params={"name": domain, "type": "CAA"},
-            timeout=0.6
+            timeout=2.5
         )
         if resp.status_code == 200:
             data = resp.json()
-            for ans in data.get("Answer", []):
-                if ans.get("type") == 257 or ans.get("name"):
-                    data_val = str(ans.get("data", ""))
-                    if data_val:
-                        records.append(data_val)
-            if records:
-                return list(dict.fromkeys(records))
+            # Status 0 (NOERROR) không có Answer = không có CAA (dứt khoát);
+            # Status 3 (NXDOMAIN) cũng vậy.
+            if data.get('Status') in (0, 3):
+                for ans in data.get("Answer", []):
+                    if ans.get("type") == 257 or ans.get("name"):
+                        data_val = str(ans.get("data", ""))
+                        if data_val:
+                            records.append(data_val)
+                return list(dict.fromkeys(records)), False
     except Exception:
         pass
 
@@ -4482,10 +5471,14 @@ def _resolve_caa_records(domain: str) -> List[str]:
         answers = resolver.resolve(domain, 'CAA')
         for rdata in answers:
             records.append(str(rdata))
+        return list(dict.fromkeys(records)), False
+    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+        return [], False
     except Exception:
         pass
 
-    return list(dict.fromkeys(records))
+    logger.warning('Không tra cứu được CAA cho %s (cả 3 đường lookup đều lỗi)', domain)
+    return [], True
 
 
 def _check_caa_policy(domains: List[str], provider: str) -> dict:
@@ -4507,7 +5500,17 @@ def _check_caa_policy(domains: List[str], provider: str) -> dict:
     with ThreadPoolExecutor(max_workers=min(4, len(unique_hosts) or 1)) as pool:
         host_to_caa = dict(zip(unique_hosts, pool.map(_resolve_caa_records, unique_hosts)))
 
-    for host, caa_records in host_to_caa.items():
+    for host, (caa_records, lookup_error) in host_to_caa.items():
+        # F3 fail-closed: không tra được CAA thì CHẶN (không coi như 'không có
+        # CAA') để domain bị CAA cấm không lọt qua rồi mới bị CA từ chối sau.
+        if lookup_error:
+            return {
+                "ok": False,
+                "domain": host,
+                "records": [],
+                "caa_lookup_error": True,
+                "message": f"Không tra cứu được bản ghi CAA cho {host} (lỗi DNS). Không thể xác nhận nhà cung cấp được phép cấp — hãy kiểm tra lại mạng DNS rồi thử lại.",
+            }
         if not caa_records:
             continue
 
@@ -4657,9 +5660,14 @@ def _cleanup_expired_ssl_sessions() -> None:
                 _ssl_sessions.pop(sid, None)
 
 
-def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> List[str]:
+def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> tuple:
+    """F4: trả (values, lookup_error). Thêm fallback DoH (như CAA đã có) vì
+    UDP có thể bị chặn; khi cả UDP lẫn DoH đều lỗi thì caller báo rõ 'không
+    tra cứu được DNS' thay vì 'Tìm được: Không có' (gộp lookup lỗi với
+    'chưa có bản ghi'). NoAnswer/NXDOMAIN = chưa có bản ghi (lookup_error=False)."""
     values: List[str] = []
     resolver_ips = resolvers or ['8.8.8.8', '1.1.1.1']
+    saw_no_answer = False
     for resolver_ip in resolver_ips:
         try:
             resolver = dns.resolver.Resolver(configure=False)
@@ -4671,11 +5679,32 @@ def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> L
             for rdata in answers:
                 for s in rdata.strings:
                     values.append(s.decode() if isinstance(s, bytes) else str(s))
+        except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+            saw_no_answer = True
+            continue
         except Exception:
             continue
         if values:
             break
-    return list(dict.fromkeys(values))
+    if values:
+        return list(dict.fromkeys(values)), False
+    if saw_no_answer:
+        return [], False
+    # Fallback DoH
+    try:
+        resp = _DOH_HTTP.get("https://dns.google/resolve",
+                             params={"name": dns_name, "type": "TXT"}, timeout=3)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get('Status') in (0, 3):
+                for ans in data.get('Answer', []) or []:
+                    raw = str(ans.get('data', '')).strip().strip('"')
+                    if raw:
+                        values.append(raw)
+                return list(dict.fromkeys(values)), False
+    except Exception:
+        pass
+    return [], True
 
 
 def _acme_status_to_str(status_obj) -> str:
@@ -5007,6 +6036,26 @@ def _build_issued_ssl_record(sess: dict, result: dict) -> dict:
     }
 
 
+def _find_existing_ssl_session(identifiers, provider: str, challenge_type: str):
+    """F8 idempotency: tìm session pending/processing/valid/finalizing cùng
+    (provider, challenge_type, tập identifiers) còn hạn 7 ngày. Trả session
+    dict hoặc None."""
+    wanted = set(identifiers)
+    now = time.time()
+    with _ssl_sessions_lock:
+        for sess in list(_ssl_sessions.values()):
+            if sess.get('status') not in ('pending', 'processing', 'valid', 'finalizing'):
+                continue
+            if sess.get('provider') != provider or sess.get('challenge_type') != challenge_type:
+                continue
+            if now - float(sess.get('created_at', now)) > SSL_SESSION_TTL_SECONDS:
+                continue
+            have = set([sess.get('domain')] + list(sess.get('sans') or []))
+            if have == wanted and sess.get('challenges'):
+                return sess
+    return None
+
+
 @app.route('/api/ssl-free/start', methods=['POST'])
 def api_ssl_free_start():
     """
@@ -5022,8 +6071,12 @@ def api_ssl_free_start():
         challenge_type = data.get('challenge_type', 'dns-01')  # dns-01 | http-01
         email = (data.get('email') or '').strip()
         provider = data.get('provider', 'letsencrypt')
+        # F16: provider lạ thì báo lỗi rõ thay vì ép ngầm thành letsencrypt.
         if provider not in ACME_PROVIDER_DIRECTORIES:
-            provider = 'letsencrypt'
+            return jsonify({"error": f"Nhà cung cấp SSL không hỗ trợ: {provider}. Chỉ hỗ trợ: {', '.join(sorted(ACME_PROVIDER_DIRECTORIES))}."}), 400
+        # F2: EAB user nhập trên UI (không log, không lưu vào session/store).
+        eab_kid = str(data.get('eab_kid') or '').strip()
+        eab_hmac = str(data.get('eab_hmac') or '').strip()
 
         domain, sans = _parse_identifiers(domain_input, sans_raw)
         all_identifiers = [domain] + sans
@@ -5053,6 +6106,26 @@ def api_ssl_free_start():
         if any(x.startswith('*.') for x in all_identifiers) and challenge_type != 'dns-01':
             return jsonify({"error": "Wildcard domain chỉ hỗ trợ với DNS-01 challenge"}), 400
 
+        # F8: đã có session pending cùng identifiers thì trả về session đó
+        # thay vì tạo order/key/CSR mới (2 start song song trước đây tạo 2
+        # session + 2 key cho cùng 1 LE order, session finalize sau lệch key).
+        existing = _find_existing_ssl_session(all_identifiers, provider, challenge_type)
+        if existing is not None:
+            return jsonify({
+                "session_id": existing.get('session_id'),
+                "storage_id": existing.get('storage_id'),
+                "domain": existing.get('domain'),
+                "challenge_type": existing.get('challenge_type'),
+                "order_url": existing.get('order_url') or existing.get('order_uri'),
+                "finalize_url": existing.get('finalize_url', ''),
+                "auth_urls": existing.get('auth_urls', []),
+                "domains": existing.get('domains', []),
+                "challenges": existing.get('challenges', []),
+                "csr_pem": existing.get('csr_pem', ''),
+                "reused": True,
+                "message": "Đã có order đang xử lý cho domain này — dùng lại order cũ thay vì tạo mới.",
+            }), 200
+
         if not email:
             non_wildcard = next((d for d in [domain] + sans if not d.startswith('*.')), domain)
             email = 'admin@' + non_wildcard.replace('www.', '', 1).replace('*.', '', 1)
@@ -5077,7 +6150,7 @@ def api_ssl_free_start():
         csr_pem = _generate_csr_pem(domain, sans, domain_key_pem)
 
         # 3. Create ACME client + place order
-        acme_cl, account_key_pem = _get_acme_client(email, provider=provider)
+        acme_cl, account_key_pem = _get_acme_client(email, provider=provider, eab_kid=eab_kid, eab_hmac=eab_hmac)
         order = acme_cl.new_order(csr_pem)
 
         # 4. Extract challenges
@@ -5199,11 +6272,15 @@ def api_ssl_free_start():
         logger.error(f"[ACME] Network error: {e}", exc_info=True)
         return jsonify({"error": f"Không thể kết nối đến API của nhà cung cấp SSL (Timeout/Network Error). Vui lòng thử lại sau."}), 504
     except acme.messages.Error as e:
+        # F6: không trả str(e) nguyên văn của thư viện ACME (dài, tiếng Anh,
+        # lặp sub-problem) — map qua _map_acme_error_message như check/finalize.
         logger.error(f"[ACME] Lỗi từ Let's Encrypt/ZeroSSL: {e}", exc_info=True)
-        return jsonify({"error": f"Lỗi từ nhà cung cấp SSL: {e}"}), 400
+        acme_error = _extract_acme_error_payload(e)
+        return jsonify({"error": _map_acme_error_message(acme_error),
+                        "acme_error": acme_error}), 400
     except Exception as e:
         logger.error(f"[ACME] start error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/check-challenge', methods=['POST'])
@@ -5265,16 +6342,16 @@ def api_ssl_free_check_challenge():
 
             def _check_single_challenge(dname: str):
                 targets = _request_public_dns_cache_clear(dname)
-                txt_vals = _query_txt_values(dname)
-                return dname, targets, txt_vals
+                txt_vals, txt_lookup_error = _query_txt_values(dname)
+                return dname, targets, txt_vals, txt_lookup_error
 
             with ThreadPoolExecutor(max_workers=max(1, len(dns_names))) as pool:
-                for dname, targets, txt_vals in pool.map(_check_single_challenge, dns_names):
+                for dname, targets, txt_vals, txt_lookup_error in pool.map(_check_single_challenge, dns_names):
                     dns_cache_clear_results.append({
                         "dns_name": dname,
                         "targets": targets,
                     })
-                    dns_lookup_cache[dname] = txt_vals
+                    dns_lookup_cache[dname] = (txt_vals, txt_lookup_error)
 
         for ch in challenges:
             ch_domain = ch['domain']
@@ -5285,14 +6362,19 @@ def api_ssl_free_check_challenge():
                 expected_value = ch['dns_value']
                 dns_name = ch['dns_name']
                 try:
-                    found_values = dns_lookup_cache.get(dns_name, [])
-                    if expected_value in found_values:
+                    found_values, lookup_error = dns_lookup_cache.get(dns_name, ([], False))
+                    if lookup_error:
+                        # F4: lookup lỗi thì báo rõ, đừng nói 'Tìm được: Không có'.
+                        detail = ("Không tra cứu được bản ghi TXT (lỗi DNS — không liên lạc được "
+                                  "resolver). Chưa kết luận được bản ghi đã có hay chưa; kiểm tra "
+                                  "lại mạng DNS rồi bấm Pre-check lại.")
+                    elif expected_value in found_values:
                         ok = True
                         detail = f"Tìm thấy TXT record đúng: {expected_value}"
                     else:
                         detail = f"Chưa thấy giá trị đúng. Tìm được: {found_values or 'Không có'} | Cần: {expected_value}"
                 except Exception as e:
-                    detail = f"Lỗi DNS: {str(e)}"
+                    detail = "Không tra cứu được bản ghi TXT (lỗi DNS)."
 
             else:  # http-01
                 file_url = f"http://{ch_domain}{ch['file_path']}"
@@ -5318,7 +6400,8 @@ def api_ssl_free_check_challenge():
                 except Exception as e:
                     detail = f"Lỗi HTTP: {str(e)}"
 
-            results.append({"domain": ch_domain, "type": challenge_type, "ok": ok, "detail": detail})
+            results.append({"domain": ch_domain, "type": challenge_type, "ok": ok, "detail": detail,
+                            "lookup_error": bool(challenge_type == 'dns-01' and dns_lookup_cache.get(ch.get('dns_name'), ([], False))[1])})
 
         all_ok = all(r['ok'] for r in results)
         if not all_ok:
@@ -5406,7 +6489,7 @@ def api_ssl_free_check_challenge():
 
     except Exception as e:
         logger.error(f"[ACME] check-challenge error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/clear-dns-cache', methods=['POST'])
@@ -5447,7 +6530,7 @@ def api_ssl_free_clear_dns_cache():
         return jsonify({"results": refresh_results}), 200
     except Exception as e:
         logger.error(f"[ACME] clear-dns-cache error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/finalize', methods=['POST'])
@@ -5468,7 +6551,7 @@ def api_ssl_free_finalize():
 
         if sess.get('status') not in ('valid', 'processing', 'finalizing', 'issued'):
             return jsonify({
-                "error": "Lỗi: Bạn chưa xác thực bản ghi DNS (Verify). Vui lòng gọi hàm xác thực (tool_verify_free_ssl hoặc /check-challenge) trước khi hoàn tất (finalize)."
+                "error": "Lỗi: Bạn chưa xác thực bản ghi DNS (Verify). Vui lòng bấm Kiểm tra xác thực (Pre-check) trước khi hoàn tất (finalize)."
             }), 400
 
         result, finalize_error = _finalize_order_and_collect_cert(session_id, sess)
@@ -5493,7 +6576,7 @@ def api_ssl_free_finalize():
 
     except Exception as e:
         logger.error(f"[ACME] finalize error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/list', methods=['GET'])
@@ -5522,13 +6605,14 @@ def api_ssl_free_list():
                 "provider": item.get("provider", "letsencrypt"),
                 "status": item.get("status", "issued"),
                 "session_id": item.get("session_id"),
+                "created_at": item.get("created_at"),
             }
             for item in items if _matches(item)
         ]
         return jsonify({"items": filtered, "count": len(filtered)}), 200
     except Exception as e:
         logger.error(f"[ACME] list error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/item/<item_id>', methods=['GET'])
@@ -5542,7 +6626,7 @@ def api_ssl_free_get_item(item_id):
         return jsonify(item), 200
     except Exception as e:
         logger.error(f"[ACME] get-item error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/item/<item_id>', methods=['DELETE'])
@@ -5557,7 +6641,7 @@ def api_ssl_free_delete_item(item_id):
         return jsonify({"message": "Deleted successfully"}), 200
     except Exception as e:
         logger.error(f"[ACME] delete-item error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/save-to-catalog', methods=['POST'])
@@ -5664,7 +6748,7 @@ def api_ssl_free_save_to_catalog():
         }), 200
     except Exception as e:
         logger.error(f"[ACME] save-to-catalog error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 @app.route('/api/ssl-free/session/<session_id>/status', methods=['GET'])
@@ -5689,7 +6773,7 @@ def api_ssl_free_session_status(session_id):
         return jsonify(payload), 200
     except Exception as e:
         logger.error(f"[ACME] session-status error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return _api_error(e)
 
 
 if __name__ == '__main__':

@@ -277,6 +277,7 @@
     font-size: 0.86rem;
 }
 .mailtest-summary-card {
+    min-width: 0;
     padding: 16px;
     background: linear-gradient(135deg, #f0f9ff, #ffffff);
     border: 1px solid #bae6fd;
@@ -313,6 +314,8 @@
     color: #475569;
     font-size: 0.8rem;
     overflow-wrap: anywhere;
+    word-break: break-all;
+    min-width: 0;
 }
 .mailtest-result-grid {
     display: grid;

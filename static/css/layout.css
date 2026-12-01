@@ -1,0 +1,87 @@
+/* ==========================================================================
+   layout.css — Nhóm B: layout fluid + chống tràn ngang khi zoom
+   --------------------------------------------------------------------------
+   Phạm vi: CHỈ chiều rộng / không gian / bố cục. Không đụng kích thước
+   nút, chip, form, spacing hay mật độ bảng (việc của nhóm A / nhóm C).
+   File này load sau polish.css, trước compact.css; mọi rule ở đây chỉ
+   override bằng cascade, không sửa file CSS/HTML/JS/Python nào khác.
+
+   Vấn đề gốc (redesign v1): .tab-content khóa max-width: 1120px căn giữa
+   (polish.css:50). Ở viewport 1280 zoom 80% (viewport CSS = 1600px) vùng
+   nội dung rộng 1340px nhưng card chỉ 1120px -> thừa ~110px mỗi bên,
+   trông bị kéo giãn / trống hai bên. User xem chủ yếu ở zoom 80-90%.
+   ========================================================================== */
+
+/* --- 1. Nội dung chính: fluid, cap 1440px, gutter 24px mỗi bên --------
+   Công thức: max-width: min(1440px, calc(100% - 48px))
+   - 100% = chiều rộng vùng .main-content-area (viewport trừ sidebar 264px).
+   - Trừ 48px = gutter 24px trái + 24px phải, khớp margin dọc 24px
+     (var(--sp-6)) mà polish.css đã dùng cho .tab-content.
+   - Cap 1440px: trên màn rất rộng (vd 1920px) card dừng ở 1440px để
+     dòng dữ liệu dài (bảng, cert, log) vẫn đọc được, khoảng trống hai
+     bên khi đó là (1656 - 1440) / 2 = 108px mỗi bên — chấp nhận được
+     cho một developer-tool dashboard, thay vì giãn vô hạn.
+   - Ở các mức user hay dùng (viewport 1280, sidebar 264px):
+       zoom 100% -> vùng nội dung 1016px -> card 968px  (gutter 24px)
+       zoom  90% -> vùng nội dung 1158px -> card 1110px (gutter 24px)
+       zoom  80% -> vùng nội dung 1336px -> card 1288px (gutter 24px)
+     Cả 3 mức đều chạm đúng mép gutter, không còn khoảng trống thừa.
+   - Chỉ áp dụng > 980px: dưới ngưỡng này sidebar đã xếp dọc thành
+     top-nav, .tab-content margin: 0 và chiếm trọn chiều rộng (gutter
+     do padding 12px của .container lo) — không được thu hẹp lại 48px.
+   - width: 100% của polish.css được giữ nguyên; max-width kẹp lại,
+     margin auto căn giữa phần dư khi chạm cap 1440px. */
+@media (min-width: 981px) {
+    .tab-content {
+        max-width: min(1440px, calc(100% - 48px));
+    }
+}
+
+/* --- 2. Sidebar trái: giữ nguyên vị trí / chiều rộng -------------------
+   Khẳng định lại giá trị THỰC sau redesign v1
+   (buttons-forms.css:326-327: .tab-nav width 264px, flex-shrink 0 —
+   style.css cũ ghi 260px nhưng đã bị override) để không rule nào khác
+   vô tình bóp sidebar khi vùng nội dung giãn ra ở zoom nhỏ.
+   Không đổi số đo so với v1. */
+@media (min-width: 981px) {
+    .tab-nav {
+        width: 264px;
+        flex-shrink: 0;
+    }
+    .main-content-area {
+        min-width: 0;
+    }
+}
+
+/* --- 3. Chống vỡ ở các grid có cột min-width cố định ------------------ */
+
+/* 3a. Bảng Bulk (Bulk DNS / Bulk SSL): 4 cột min 180/140/220/220px
+      + 3 gap 12px = tối thiểu 796px. Ở viewport desktop hẹp
+      (vd 1024px: vùng nội dung trong card chỉ ~652px) grid cũ tràn
+      khỏi card. Dưới 1180px thu min các cột còn 140/110/160/160px
+      (tối thiểu 606px) để vừa khung; trên 1180px giữ nguyên như cũ. */
+@media (max-width: 1180px) {
+    .bulk-table-head,
+    .bulk-table-row {
+        grid-template-columns: minmax(140px, 1fr) minmax(110px, 0.7fr) minmax(160px, 1fr) minmax(160px, 1fr);
+    }
+}
+
+/* 3b. Chuỗi dài không ngắt được (domain, serial cert, hash) trong ô
+      bảng Bulk không được đẩy grid phình ra: cho phép ngắt ở bất cứ
+      đâu trong ô. Chỉ chống tràn, không đổi font/size/mật độ. */
+.bulk-table-head > *,
+.bulk-table-row > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* 3c. Hàng kết quả server (.server-row: 80px + minmax(180px, .8fr) +
+      minmax(0, 1fr)) và hàng SSL cơ bản (.ssl-basic-row: 92px +
+      minmax(0, 1fr)): cột giá trị đã có minmax(0, 1fr) nên co được,
+      chỉ cần khóa chuỗi dài trong ô giá trị không đẩy cột phình ra. */
+.server-row > *,
+.ssl-basic-row > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

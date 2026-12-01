@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>all-tool — Mẫu 03 Dense Dashboard</title>
+<style>
+  :root{
+    --bg:#f4f5f6; --panel:#ffffff; --line:#e2e4e7; --line2:#eceef0;
+    --txt:#1c2530; --dim:#5b6773; --faint:#8a95a0;
+    --acc:#0f766e; --acc-soft:#e6f4f2; --blue:#1d4ed8; --ok:#15803d; --ok-bg:#e8f5ec;
+    --warn:#b45309; --warn-bg:#fdf3e3; --bad:#b91c1c; --bad-bg:#fdecec;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font:12.5px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+  input,textarea{font:inherit;color:inherit}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+
+  /* ===== top bar ===== */
+  header{background:#14202b;color:#dbe4ea;height:44px;display:flex;align-items:center;gap:14px;padding:0 12px;position:sticky;top:0;z-index:30}
+  .logo{font-size:13px;font-weight:700;letter-spacing:-.01em;color:#fff;white-space:nowrap}
+  .logo em{font-style:normal;color:#2dd4bf}
+  .menu-btn{display:none;width:28px;height:28px;border:1px solid #33475a;border-radius:4px;color:#dbe4ea;align-items:center;justify-content:center}
+  .status{display:flex;gap:12px;align-items:center;font-size:11.5px;color:#9fb0bd;white-space:nowrap}
+  .status .ok{color:#4ade80}
+  .status .ok::before{content:"● ";font-size:8px}
+  .status b{color:#dbe4ea;font-weight:600}
+  .hdr-search{margin-left:auto;display:flex;align-items:center;gap:6px}
+  .hdr-search input{background:#22303d;border:1px solid #33475a;border-radius:4px;color:#dbe4ea;padding:5px 9px;width:170px;font-size:12px;outline:none}
+  .hdr-search input::placeholder{color:#7d8fa0}
+  .avatar{width:26px;height:26px;border-radius:50%;background:#0f766e;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+  @media(max-width:760px){.hdr-search input{display:none}.status span:nth-child(3){display:none}}
+
+  .layout{display:flex;min-height:calc(100vh - 44px)}
+
+  /* ===== icon rail ===== */
+  .rail{width:196px;flex:0 0 196px;background:var(--panel);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;gap:1px}
+  .rail .grp{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);padding:10px 10px 4px}
+  .rail-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:6px 10px;border-radius:4px;color:var(--dim);font-size:12.5px;border-left:2px solid transparent}
+  .rail-item svg{flex:0 0 15px;opacity:.85}
+  .rail-item:hover{background:#f4f5f6;color:var(--txt)}
+  .rail-item.active{background:var(--acc-soft);color:var(--acc);font-weight:600;border-left-color:var(--acc);border-radius:0 4px 4px 0}
+  .rail-item .badge{margin-left:auto;font-size:10px;background:#eef0f2;border-radius:99px;padding:1px 7px;color:var(--dim)}
+  .rail-item.active .badge{background:#fff;color:var(--acc)}
+  .rail-foot{margin-top:auto;padding:10px;border-top:1px solid var(--line2);font-size:11px;color:var(--faint);line-height:1.7}
+  .rail-foot b{color:var(--dim);font-weight:600}
+
+  /* ===== main ===== */
+  main{flex:1;min-width:0;padding:12px 14px 28px}
+  .page-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .page-h h1{font-size:16px;font-weight:700;letter-spacing:-.01em}
+  .page-h .crumb{color:var(--faint);font-size:11.5px}
+  .page-h .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .ex-tag{font-size:10.5px;font-weight:600;color:var(--warn);background:var(--warn-bg);border:1px solid #f0dfb4;border-radius:3px;padding:2px 7px}
+  section.tool{display:none}
+  section.tool.active{display:block;animation:fade .15s ease}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:10px}
+  .span7{grid-column:span 7}.span5{grid-column:span 5}.span4{grid-column:span 4}.span8{grid-column:span 8}.span6{grid-column:span 6}.span12{grid-column:span 12}.span3{grid-column:span 3}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-bottom:10px}
+  .panel-h{padding:8px 12px;border-bottom:1px solid var(--line2);font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .panel-h .sub{color:var(--faint);font-weight:400;font-size:11px}
+  .panel-h .right{margin-left:auto;color:var(--faint);font-weight:400;font-size:11px}
+  .panel-b{padding:12px}
+  .panel-b.flush{padding:0}
+
+  .stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+  .stat .l{font-size:11px;color:var(--dim)}
+  .stat .n{font-size:19px;font-weight:700;letter-spacing:-.02em;margin-top:1px}
+  .stat .n small{font-size:11px;color:var(--faint);font-weight:400}
+  .stat .d{font-size:11px;margin-top:1px}
+  .stat .d.up{color:var(--ok)} .stat .d.warn{color:var(--warn)}
+
+  label.lbl{display:block;font-size:11px;font-weight:600;color:var(--dim);margin-bottom:5px}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  input[type=text]{background:#fff;border:1px solid #d3d8dd;border-radius:4px;padding:7px 9px;width:100%;outline:none;font-size:12.5px}
+  input[type=text]:focus{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-soft)}
+  input[type=text]::placeholder{color:#a7b0b9}
+  .input-wrap{flex:1;min-width:180px}
+  textarea{background:#fff;border:1px solid #d3d8dd;border-radius:4px;padding:7px 9px;width:100%;min-height:64px;outline:none;resize:vertical;font-size:12.5px}
+  textarea:focus{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-soft)}
+  .btn{background:var(--acc);color:#fff;font-weight:600;padding:7px 14px;border-radius:4px;font-size:12.5px}
+  .btn:hover{background:#0d6b64}
+  .btn.ghost{background:#fff;color:var(--dim);border:1px solid #d3d8dd;font-weight:500}
+  .btn.ghost:hover{color:var(--txt);border-color:#b6bec5}
+  .btn.sm{padding:5px 10px;font-size:12px}
+  .chips{display:flex;gap:5px;flex-wrap:wrap}
+  .chip{border:1px solid #d3d8dd;border-radius:4px;padding:3px 9px;font-size:12px;color:var(--dim);background:#fff;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .chip:hover{border-color:#9aa5af;color:var(--txt)}
+  .chip.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+  .seg{display:inline-flex;background:#eef0f2;border:1px solid var(--line);border-radius:4px;padding:2px;gap:2px}
+  .seg button{padding:3px 11px;border-radius:3px;font-size:12px;color:var(--dim)}
+  .seg button.on{background:#fff;color:var(--txt);box-shadow:0 0 0 1px var(--line);font-weight:600}
+  .hint{color:var(--faint);font-size:11px;margin-top:8px}
+
+  table.t{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.t th{text-align:left;font-size:10.5px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.05em;padding:7px 12px;border-bottom:1px solid var(--line2);background:#fafbfc}
+  table.t td{padding:7px 12px;border-bottom:1px solid var(--line2);vertical-align:top}
+  table.t tr:last-child td{border-bottom:none}
+  table.t tr:hover td{background:#fafbfc}
+  .pill{display:inline-block;padding:1px 7px;border-radius:3px;font-size:11px;font-weight:600}
+  .pill.ok{color:var(--ok);background:var(--ok-bg)}
+  .pill.warn{color:var(--warn);background:var(--warn-bg)}
+  .pill.bad{color:var(--bad);background:var(--bad-bg)}
+  .pill.acc{color:var(--acc);background:var(--acc-soft)}
+  .pill.blue{color:var(--blue);background:#e8eefc}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:5px 12px;font-size:12.5px}
+  .kv dt{color:var(--dim)}
+  .kv dd{word-break:break-word}
+  .muted{color:var(--dim)}
+  .bar{height:6px;border-radius:99px;background:#eef0f2;overflow:hidden;margin-top:4px}
+  .bar i{display:block;height:100%;background:var(--acc)}
+  .bar i.warn{background:#d97706}
+  .steps{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+  .step{flex:1;min-width:110px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:11.5px;color:var(--dim)}
+  .step b{display:block;font-size:12.5px;color:var(--txt);margin-bottom:1px}
+  .step.done{border-color:#bfe3c8;background:#f4fbf5}
+  .step.done b{color:var(--ok)}
+  .step.now{border-color:var(--acc);background:var(--acc-soft)}
+  .step.now b{color:var(--acc)}
+  .mini-list{list-style:none}
+  .mini-list li{display:flex;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line2);font-size:12.5px;align-items:center}
+  .mini-list li:last-child{border-bottom:none}
+  .mini-list .dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px}
+  footer{border-top:1px solid var(--line);padding:10px 14px;color:var(--faint);font-size:11px;display:flex;gap:16px;flex-wrap:wrap;background:var(--panel)}
+
+  @media(max-width:980px){.span7,.span5,.span4,.span8,.span6,.span3{grid-column:span 12}.stat-grid{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:700px){
+    .rail{position:fixed;left:0;top:44px;bottom:0;z-index:25;transform:translateX(-100%);transition:transform .2s;box-shadow:16px 0 32px #0003;overflow-y:auto}
+    .rail.open{transform:none}
+    .menu-btn{display:inline-flex}
+    main{padding:10px 10px 24px}
+    .kv{grid-template-columns:100px 1fr}
+  }
+</style>
+</head>
+<body>
+<header>
+  <button class="menu-btn" id="menuBtn" aria-label="Menu">☰</button>
+  <div class="logo">all-tool<em>·pro</em></div>
+  <div class="status"><span class="ok">API OK</span><span>latency <b>42ms</b></span><span>cache <b>128</b></span><span>jobs <b>3</b></span></div>
+  <div class="hdr-search"><input type="text" placeholder="Tìm công cụ… ( / )"><div class="avatar">VK</div></div>
+</header>
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">DNS</div>
+    <button class="rail-item active" data-tool="dns"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>DNS Checker</button>
+    <button class="rail-item" data-tool="bulkdns"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Bulk DNS<span class="badge">3</span></button>
+    <button class="rail-item" data-tool="dnshistory"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>DNS History</button>
+    <button class="rail-item" data-tool="hostcheck"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/></svg>Host Check</button>
+    <div class="grp">Mail</div>
+    <button class="rail-item" data-tool="emailauth"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M4 9l8 5 8-5"/></svg>Email Auth</button>
+    <button class="rail-item" data-tool="mailtest"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>Mail Test</button>
+    <div class="grp">SSL</div>
+    <button class="rail-item" data-tool="bulkssl"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Bulk SSL</button>
+    <button class="rail-item" data-tool="sslcheck"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/></svg>SSL Check<span class="badge">1</span></button>
+    <button class="rail-item" data-tool="sslbundle"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>SSL Bundle</button>
+    <button class="rail-item" data-tool="ssldecoder"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>SSL Decoder</button>
+    <button class="rail-item" data-tool="freessl"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>SSL Miễn Phí<span class="badge">free</span></button>
+    <div class="rail-foot"><b>Phiên làm việc</b><br>kiet · local · v2.4.1<br>Resolver 8.8.8.8 / 1.1.1.1</div>
+  </nav>
+
+  <main>
+    <!-- ============ DNS CHECKER ============ -->
+    <section class="tool active" id="tool-dns">
+      <div class="page-h"><h1>DNS Checker</h1><span class="crumb">DNS / Checker</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+
+      <div class="stat-grid">
+        <div class="stat"><div class="l">Truy vấn hôm nay</div><div class="n">1.284</div><div class="d up">▲ 12% so với hôm qua</div></div>
+        <div class="stat"><div class="l">Thời gian TB</div><div class="n">24 <small>ms</small></div><div class="d up">▲ nhanh hơn 6 ms</div></div>
+        <div class="stat"><div class="l">Cache hit</div><div class="n">87<small>%</small></div><div class="bar"><i style="width:87%"></i></div></div>
+        <div class="stat"><div class="l">Cert sắp hết (≤ 14 ngày)</div><div class="n">1</div><div class="d warn">github.com · 12 ngày</div></div>
+      </div>
+
+      <div class="grid">
+        <div class="span7">
+          <div class="panel">
+            <div class="panel-h">Truy vấn DNS <span class="sub">example.com · 3 loại bản ghi</span><span class="right">resolver 8.8.8.8</span></div>
+            <div class="panel-b">
+              <label class="lbl" for="dnsInput">Domain</label>
+              <div class="row">
+                <div class="input-wrap"><input type="text" id="dnsInput" value="example.com" placeholder="vd: example.com"></div>
+                <button class="btn" type="button">Kiểm tra</button>
+                <button class="btn ghost" type="button">Xóa cache</button>
+              </div>
+              <div style="height:10px"></div>
+              <label class="lbl">Loại bản ghi</label>
+              <div class="row" style="justify-content:space-between">
+                <div class="chips">
+                  <button class="chip on" type="button">A</button>
+                  <button class="chip" type="button">AAAA</button>
+                  <button class="chip on" type="button">CNAME</button>
+                  <button class="chip on" type="button">MX</button>
+                  <button class="chip" type="button">TXT</button>
+                  <button class="chip" type="button">NS</button>
+                  <button class="chip" type="button">SOA</button>
+                  <button class="chip" type="button">CAA</button>
+                </div>
+                <div class="seg" id="detailSeg"><button type="button" class="on">Basic</button><button type="button">Detail</button></div>
+              </div>
+              <p class="hint">dig example.com A MX CNAME @8.8.8.8 +short — 24 ms</p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-h">Kết quả — example.com <span class="right">3/3 resolver đồng thuận</span></div>
+            <div class="panel-b flush">
+              <table class="t"><thead><tr><th>Loại</th><th>Giá trị</th><th>TTL</th><th>TT</th></tr></thead><tbody>
+                <tr><td class="mono">A</td><td class="mono">93.184.216.34</td><td>300s</td><td><span class="pill ok">OK</span></td></tr>
+                <tr><td class="mono">MX</td><td class="mono">10 mail.example.com<br>20 mail2.example.com</td><td>300s</td><td><span class="pill ok">OK</span></td></tr>
+                <tr><td class="mono">CNAME</td><td class="muted">— không có bản ghi CNAME</td><td>—</td><td><span class="pill warn">Trống</span></td></tr>
+              </tbody></table>
+            </div>
+            <div class="panel-b" style="border-top:1px solid var(--line2)">
+              <div class="kv">
+                <dt>Resolver</dt><dd class="mono">8.8.8.8 ✓ · 1.1.1.1 ✓ · 9.9.9.9 ✓</dd>
+                <dt>DNSSEC</dt><dd><span class="pill ok">Đã ký · RRSIG hợp lệ</span></dd>
+                <dt>Ghi chú</dt><dd class="muted">TTL A record chỉ 300s — cân nhắc tăng lên 3600s.</dd>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="span5">
+          <div class="panel">
+            <div class="panel-h">Thống kê nhanh <span class="right">7 ngày qua</span></div>
+            <div class="panel-b">
+              <div class="kv">
+                <dt>Loại tra nhiều nhất</dt><dd><span class="pill blue">A</span> 46% · <span class="pill blue">MX</span> 22% · <span class="pill blue">TXT</span> 18%</dd>
+                <dt>Domain tra nhiều</dt><dd class="mono">example.com · google.com · github.com</dd>
+                <dt>Lỗi hay gặp</dt><dd class="muted">NXDOMAIN 3% · timeout 1%</dd>
+              </div>
+              <div class="bar" style="margin-top:12px"><i style="width:46%"></i></div>
+              <p class="hint">Phân bổ loại bản ghi: A 46% · MX 22% · TXT 18% · khác 14%</p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-h">Lịch sử gần đây <span class="right">5 mục</span></div>
+            <ul class="mini-list">
+              <li><span class="dot" style="background:#22c55e"></span><span class="mono">example.com</span><span class="muted">A · MX</span><span style="margin-left:auto" class="muted">24 ms</span></li>
+              <li><span class="dot" style="background:#22c55e"></span><span class="mono">google.com</span><span class="muted">A</span><span style="margin-left:auto" class="muted">31 ms</span></li>
+              <li><span class="dot" style="background:#22c55e"></span><span class="mono">github.com</span><span class="muted">A · TXT</span><span style="margin-left:auto" class="muted">28 ms</span></li>
+              <li><span class="dot" style="background:#f59e0b"></span><span class="mono">old-site.net</span><span class="muted">MX</span><span style="margin-left:auto" class="muted">NXDOMAIN</span></li>
+              <li><span class="dot" style="background:#22c55e"></span><span class="mono">example.com</span><span class="muted">SSL</span><span style="margin-left:auto" class="muted">56 ngày</span></li>
+            </ul>
+          </div>
+          <div class="panel">
+            <div class="panel-h">Cảnh báo <span class="right">2 mục</span></div>
+            <ul class="mini-list">
+              <li><span class="dot" style="background:#d97706"></span>github.com — cert còn 12 ngày, gia hạn sớm</li>
+              <li><span class="dot" style="background:#d97706"></span>example.com — DMARC đang ở p=none</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ BULK DNS ============ -->
+    <section class="tool" id="tool-bulkdns">
+      <div class="page-h"><h1>Bulk DNS</h1><span class="crumb">DNS / Bulk</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span5"><div class="panel"><div class="panel-h">Danh sách domain</div>
+        <div class="panel-b"><textarea>example.com
+google.com
+github.com</textarea>
+          <div style="height:8px"></div>
+          <div class="chips"><button class="chip on" type="button">A</button><button class="chip on" type="button">MX</button><button class="chip" type="button">TXT</button></div>
+          <div style="height:8px"></div><button class="btn sm" type="button">Kiểm tra 3 domain</button></div></div></div>
+      <div class="span7"><div class="panel"><div class="panel-h">Kết quả <span class="right">3/3 thành công · 1.2s</span></div>
+        <div class="panel-b flush"><table class="t"><thead><tr><th>Domain</th><th>A</th><th>MX</th><th>TT</th></tr></thead><tbody>
+          <tr><td class="mono">example.com</td><td class="mono">93.184.216.34</td><td class="mono">mail.example.com</td><td><span class="pill ok">OK</span></td></tr>
+          <tr><td class="mono">google.com</td><td class="mono">142.250.72.14</td><td class="mono">smtp.google.com</td><td><span class="pill ok">OK</span></td></tr>
+          <tr><td class="mono">github.com</td><td class="mono">140.82.121.4</td><td class="mono">aspmx.l.google.com</td><td><span class="pill ok">OK</span></td></tr>
+        </tbody></table></div></div></div></div>
+    </section>
+
+    <!-- ============ DNS HISTORY ============ -->
+    <section class="tool" id="tool-dnshistory">
+      <div class="page-h"><h1>DNS History</h1><span class="crumb">DNS / History</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="panel"><div class="panel-b"><div class="row"><div class="input-wrap"><input type="text" value="example.com" placeholder="vd: example.com"></div><button class="btn" type="button">Tra cứu</button></div></div></div>
+      <div class="panel"><div class="panel-h">Lịch sử — example.com <span class="right">4 thay đổi</span></div>
+        <div class="panel-b flush"><table class="t"><thead><tr><th>Ngày</th><th>Loại</th><th>Thay đổi</th><th>TT</th></tr></thead><tbody>
+          <tr><td class="muted">12/11/2026</td><td class="mono">A</td><td class="mono">93.184.216.33 → 93.184.216.34</td><td><span class="pill ok">Đổi IP</span></td></tr>
+          <tr><td class="muted">28/09/2026</td><td class="mono">MX</td><td class="mono">mail.old.com → mail.example.com</td><td><span class="pill ok">Đổi mail</span></td></tr>
+          <tr><td class="muted">15/06/2026</td><td class="mono">TXT</td><td>Thêm SPF v=spf1 include:_spf.example.com</td><td><span class="pill warn">Thêm SPF</span></td></tr>
+          <tr><td class="muted">02/03/2026</td><td class="mono">NS</td><td class="mono">ns1.old.net → ns1.cloudflare.com</td><td><span class="pill ok">Đổi NS</span></td></tr>
+        </tbody></table></div></div>
+    </section>
+
+    <!-- ============ HOST CHECK ============ -->
+    <section class="tool" id="tool-hostcheck">
+      <div class="page-h"><h1>Host Check</h1><span class="crumb">DNS / Host</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-b"><div class="row"><div class="input-wrap"><input type="text" value="example.com" placeholder="vd: example.com"></div><button class="btn" type="button">Kiểm tra</button></div></div></div>
+      <div class="panel"><div class="panel-h">Kết quả</div><div class="panel-b"><div class="kv">
+        <dt>IP</dt><dd class="mono">93.184.216.34</dd>
+        <dt>PTR</dt><dd class="muted">Không có PTR công khai</dd>
+        <dt>ASN</dt><dd>AS15133 · Edgecast Inc.</dd>
+        <dt>Vị trí</dt><dd>Los Angeles, US</dd>
+        <dt>Ping</dt><dd><span class="pill ok">42 ms</span></dd>
+      </div></div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">Bản đồ mạng</div><div class="panel-b"><div class="kv">
+        <dt>Hop 1</dt><dd class="mono">192.168.1.1 · 1 ms</dd>
+        <dt>Hop 4</dt><dd class="mono">203.113.x.x · 18 ms</dd>
+        <dt>Hop 8</dt><dd class="mono">93.184.216.34 · 42 ms</dd>
+        <dt>Tuyến</dt><dd class="muted">VN → SG → US West</dd>
+      </div></div></div></div></div>
+    </section>
+
+    <!-- ============ EMAIL AUTH ============ -->
+    <section class="tool" id="tool-emailauth">
+      <div class="page-h"><h1>Email Auth</h1><span class="crumb">Mail / Auth</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-b"><div class="row"><div class="input-wrap"><input type="text" value="example.com" placeholder="vd: example.com"></div><button class="btn" type="button">Kiểm tra</button></div></div></div>
+      <div class="panel"><div class="panel-h">SPF / DKIM / DMARC</div><div class="panel-b"><div class="kv">
+        <dt>SPF</dt><dd><span class="pill ok">PASS</span> <span class="mono">v=spf1 include:_spf.example.com -all</span></dd>
+        <dt>DKIM</dt><dd><span class="pill ok">PASS</span> <span class="muted">selector default · rsa2048</span></dd>
+        <dt>DMARC</dt><dd><span class="pill warn">p=none</span> <span class="mono">v=DMARC1; p=none; rua=mailto:dmarc@example.com</span></dd>
+      </div></div>
+      <div class="panel-b muted" style="border-top:1px solid var(--line2)">Khuyến nghị: nâng DMARC lên p=quarantine sau khi theo dõi 2 tuần.</div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">Điểm xác thực</div><div class="panel-b">
+        <div style="font-size:22px;font-weight:700">8.5 <small style="font-size:12px;color:var(--faint)">/ 10</small></div>
+        <div class="bar"><i style="width:85%"></i></div>
+        <p class="hint">Trừ 1.5 điểm vì DMARC còn p=none.</p></div></div></div></div>
+    </section>
+
+    <!-- ============ MAIL TEST ============ -->
+    <section class="tool" id="tool-mailtest">
+      <div class="page-h"><h1>Mail Test</h1><span class="crumb">Mail / Test</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-b"><div class="row"><div class="input-wrap"><input type="text" value="test@example.com" placeholder="vd: test@example.com"></div><button class="btn" type="button">Gửi mail test</button></div></div></div>
+      <div class="panel"><div class="panel-h">Kết quả gửi thử</div><div class="panel-b"><div class="kv">
+        <dt>SMTP</dt><dd class="mono">smtp.example.com:587 · STARTTLS</dd>
+        <dt>Xác thực</dt><dd><span class="pill ok">235 Authentication successful</span></dd>
+        <dt>Message-ID</dt><dd class="mono">&lt;test-8f31@example.com&gt;</dd>
+        <dt>Thời gian</dt><dd class="muted">1.8s · SPF pass · DKIM pass · DMARC pass</dd>
+      </div></div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">SMTP trace</div><ul class="mini-list">
+        <li><span class="dot" style="background:#22c55e"></span>CONNECT smtp.example.com:587 <span style="margin-left:auto" class="muted">120 ms</span></li>
+        <li><span class="dot" style="background:#22c55e"></span>STARTTLS → TLS 1.3 <span style="margin-left:auto" class="muted">210 ms</span></li>
+        <li><span class="dot" style="background:#22c55e"></span>AUTH PLAIN → 235 <span style="margin-left:auto" class="muted">180 ms</span></li>
+        <li><span class="dot" style="background:#22c55e"></span>DATA → 250 Queued <span style="margin-left:auto" class="muted">1.2 s</span></li>
+      </ul></div></div></div>
+    </section>
+
+    <!-- ============ BULK SSL ============ -->
+    <section class="tool" id="tool-bulkssl">
+      <div class="page-h"><h1>Bulk SSL</h1><span class="crumb">SSL / Bulk</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span5"><div class="panel"><div class="panel-h">Danh sách domain</div>
+        <div class="panel-b"><textarea>example.com
+google.com
+github.com</textarea>
+          <div style="height:8px"></div><button class="btn sm" type="button">Kiểm tra 3 domain</button></div></div></div>
+      <div class="span7"><div class="panel"><div class="panel-h">Kết quả <span class="right">3/3 phản hồi · cổng 443 OK</span></div>
+        <div class="panel-b flush"><table class="t"><thead><tr><th>Domain</th><th>Trạng thái</th><th>Còn lại</th><th>Issuer</th></tr></thead><tbody>
+          <tr><td class="mono">example.com</td><td><span class="pill ok">Hợp lệ</span></td><td>56 ngày</td><td class="muted">DigiCert</td></tr>
+          <tr><td class="mono">google.com</td><td><span class="pill ok">Hợp lệ</span></td><td>71 ngày</td><td class="muted">Google Trust Services</td></tr>
+          <tr><td class="mono">github.com</td><td><span class="pill warn">Sắp hết</span></td><td>12 ngày</td><td class="muted">DigiCert</td></tr>
+        </tbody></table></div></div></div></div>
+    </section>
+
+    <!-- ============ SSL CHECK ============ -->
+    <section class="tool" id="tool-sslcheck">
+      <div class="page-h"><h1>SSL Check</h1><span class="crumb">SSL / Check</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="stat-grid">
+        <div class="stat"><div class="l">Trạng thái</div><div class="n" style="color:var(--ok)">Hợp lệ</div><div class="d">56 ngày còn lại</div></div>
+        <div class="stat"><div class="l">Cổng 443</div><div class="n" style="color:var(--ok)">OK</div><div class="d">TLS 1.3 · 42 ms</div></div>
+        <div class="stat"><div class="l">Grade</div><div class="n">A+</div><div class="d up">Chuỗi đầy đủ</div></div>
+        <div class="stat"><div class="l">HSTS</div><div class="n">Bật</div><div class="d muted">max-age=31536000</div></div>
+      </div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-h">Truy vấn</div>
+        <div class="panel-b"><div class="row"><div class="input-wrap"><input type="text" value="example.com" placeholder="vd: example.com"></div><input type="text" value="443" style="width:72px;flex:0 0 72px" aria-label="Cổng"><button class="btn" type="button">Kiểm tra</button></div></div></div>
+      <div class="panel"><div class="panel-h">Chứng chỉ</div><div class="panel-b"><div class="kv">
+        <dt>Subject</dt><dd class="mono">CN=example.com</dd>
+        <dt>Issuer</dt><dd>DigiCert TLS RSA SHA256 2020 CA1</dd>
+        <dt>Hạn dùng</dt><dd>12/09/2026 → 08/02/2027</dd>
+        <dt>SAN</dt><dd class="mono">example.com, www.example.com</dd>
+        <dt>Thuật toán</dt><dd>RSA 2048 · SHA256</dd>
+        <dt>OCSP</dt><dd>stapling: bật</dd>
+      </div></div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">Chuỗi tin cậy</div><ul class="mini-list">
+        <li><span class="dot" style="background:#22c55e"></span><span class="mono">example.com</span><span style="margin-left:auto" class="muted">leaf</span></li>
+        <li><span class="dot" style="background:#22c55e"></span><span class="mono">DigiCert TLS RSA SHA256 2020 CA1</span><span style="margin-left:auto" class="muted">intermediate</span></li>
+        <li><span class="dot" style="background:#22c55e"></span><span class="mono">DigiCert Global Root CA</span><span style="margin-left:auto" class="muted">root</span></li>
+      </ul></div>
+      <div class="panel"><div class="panel-h">Hạn dùng</div><div class="panel-b">
+        <div style="font-size:22px;font-weight:700">56 <small style="font-size:12px;color:var(--faint)">ngày còn lại</small></div>
+        <div class="bar"><i style="width:62%"></i></div>
+        <p class="hint">Hết hạn 08/02/2027 — nhắc gia hạn trước 14 ngày.</p></div></div></div></div>
+    </section>
+
+    <!-- ============ SSL BUNDLE ============ -->
+    <section class="tool" id="tool-sslbundle">
+      <div class="page-h"><h1>SSL Bundle</h1><span class="crumb">SSL / Bundle</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-h">Tạo file .pfx</div><div class="panel-b">
+        <label class="lbl">Certificate (.crt)</label>
+        <div class="row"><div class="input-wrap"><input type="text" value="-----BEGIN CERTIFICATE-----" placeholder="Dán certificate (.crt)"></div></div>
+        <div style="height:8px"></div>
+        <label class="lbl">Private key (.key)</label>
+        <div class="row"><div class="input-wrap"><input type="text" value="-----BEGIN PRIVATE KEY-----" placeholder="Dán private key (.key)"></div></div>
+        <div style="height:8px"></div>
+        <div class="row"><input type="text" value="123456" style="width:150px;flex:0 0 150px" aria-label="Mật khẩu PFX"><button class="btn" type="button">Tạo file .pfx</button></div>
+        <p class="hint">Mật khẩu mặc định 123456 — đổi trước khi dùng cho production.</p>
+      </div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">Kết quả</div><div class="panel-b"><div class="kv">
+        <dt>File</dt><dd class="mono">example.com.pfx · 3.1 KB</dd>
+        <dt>Nội dung</dt><dd class="muted">Leaf cert + private key + CA chain (2 cert trung gian)</dd>
+        <dt>Kiểm chứng</dt><dd class="mono">openssl pkcs12 -info → OK</dd>
+      </div></div></div></div></div>
+    </section>
+
+    <!-- ============ SSL DECODER ============ -->
+    <section class="tool" id="tool-ssldecoder">
+      <div class="page-h"><h1>SSL Decoder</h1><span class="crumb">SSL / Decoder</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-h">Nội dung PEM</div><div class="panel-b">
+        <textarea placeholder="Dán nội dung PEM (-----BEGIN CERTIFICATE----- ...)"></textarea>
+        <div style="height:8px"></div><button class="btn sm" type="button">Giải mã</button></div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">Kết quả giải mã</div><div class="panel-b"><div class="kv">
+        <dt>Subject</dt><dd>CN=example.com, O=Example Inc, C=US</dd>
+        <dt>Issuer</dt><dd>DigiCert TLS RSA SHA256 2020 CA1</dd>
+        <dt>Serial</dt><dd class="mono">0F:3A:91:…:C4</dd>
+        <dt>Thuật toán ký</dt><dd class="mono">sha256WithRSAEncryption</dd>
+        <dt>Hiệu lực</dt><dd>12/09/2026 → 08/02/2027</dd>
+        <dt>Key Usage</dt><dd class="muted">Digital Signature, Key Encipherment</dd>
+      </div></div></div></div></div>
+    </section>
+
+    <!-- ============ SSL MIỄN PHÍ ============ -->
+    <section class="tool" id="tool-freessl">
+      <div class="page-h"><h1>SSL Miễn Phí</h1><span class="crumb">SSL / Let's Encrypt</span><span class="right"><span class="ex-tag">Ví dụ</span></span></div>
+      <div class="steps">
+        <div class="step done"><b>1 · Nhập Domain</b>example.com</div>
+        <div class="step done"><b>2 · Xác thực</b>DNS-01 ✓</div>
+        <div class="step now"><b>3 · Pre-check</b>đang kiểm tra…</div>
+        <div class="step"><b>4 · Nhận Cert</b>chờ bước 3</div>
+        <div class="step"><b>5 · Hoàn tất</b>tải .pfx / .crt</div>
+      </div>
+      <div class="grid"><div class="span7"><div class="panel"><div class="panel-h">Wizard — bước 3: Pre-check</div><div class="panel-b">
+        <div class="row"><div class="input-wrap"><input type="text" value="example.com" placeholder="vd: example.com"></div><button class="btn" type="button">Chạy pre-check</button></div>
+        <div style="height:8px"></div>
+        <div class="chips"><button class="chip on" type="button">DNS-01</button><button class="chip" type="button">HTTP-01</button></div>
+      </div></div></div>
+      <div class="span5"><div class="panel"><div class="panel-h">Pre-check</div><ul class="mini-list">
+        <li><span class="dot" style="background:#22c55e"></span>DNS phân giải: 93.184.216.34</li>
+        <li><span class="dot" style="background:#22c55e"></span>_acme-challenge TXT đã có</li>
+        <li><span class="dot" style="background:#22c55e"></span>CAA cho phép letsencrypt.org</li>
+        <li><span class="dot" style="background:#22c55e"></span>Cổng 80/443 mở — sẵn sàng cấp cert</li>
+      </ul></div></div></div>
+    </section>
+  </main>
+</div>
+<footer>
+  <span><b style="color:var(--dim)">all-tool</b> · mẫu 03 dense-dashboard</span>
+  <span>11 công cụ · dữ liệu trên trang chỉ là ví dụ</span>
+  <span>static preview — không kết nối server thật</span>
+</footer>
+<script>
+(function(){
+  document.querySelectorAll('.rail-item').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('.rail-item').forEach(function(x){x.classList.remove('active')});
+      b.classList.add('active');
+      document.querySelectorAll('section.tool').forEach(function(s){s.classList.remove('active')});
+      var t=document.getElementById('tool-'+b.dataset.tool);
+      if(t)t.classList.add('active');
+      document.getElementById('rail').classList.remove('open');
+      window.scrollTo(0,0);
+    });
+  });
+  document.querySelectorAll('.chip').forEach(function(c){
+    c.addEventListener('click',function(){c.classList.toggle('on')});
+  });
+  var seg=document.getElementById('detailSeg');
+  if(seg){seg.querySelectorAll('button').forEach(function(b){
+    b.addEventListener('click',function(){
+      seg.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});
+      b.classList.add('on');
+    });
+  });}
+  var mb=document.getElementById('menuBtn');
+  if(mb){mb.addEventListener('click',function(){document.getElementById('rail').classList.toggle('open')});}
+})();
+</script>
+</body>
+</html>

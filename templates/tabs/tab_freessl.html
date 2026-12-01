@@ -7,7 +7,7 @@
 <div class="freessl-toolbar-actions">
 <button class="btn btn-green" onclick="freeSslNewOrder()">+ Thêm order mới</button>
 </div>
-<button class="freessl-hamburger-btn" id="freesslOpenSidebarBtn" onclick="freeSslToggleStorage(true)">☰ Danh sách SSL đã cấp</button>
+<button class="freessl-hamburger-btn" id="freesslOpenSidebarBtn" onclick="freeSslToggleStorage(true)"><span class="icon" data-lucide="menu"></span> Danh sách SSL đã cấp</button>
 </div>
 <!-- Progress Steps -->
 <div class="freessl-steps">
@@ -39,9 +39,9 @@
 <label class="field-label">
                         Tên miền <span class="required-star">*</span>
 </label>
-<input class="freessl-input" id="freesslDomain" oninput="freeSslUpdateSANsPreview()" placeholder="vd: example.com hoặc example.com, *.example.com" type="text"/>
+<input class="freessl-input" id="freesslDomain" oninput="freeSslUpdateSANsPreview()" placeholder="vd: example.com" type="text"/>
 <div class="field-help">
-<b>💡 Để cấp SSL cho wildcard, nhập cả hai: </b><code class="code-chip">example.com, *.example.com</code>
+<b><span class="icon" data-lucide="lightbulb"></span> Để cấp SSL cho wildcard, nhập cả hai: </b><code class="code-chip">example.com, *.example.com</code>
 </div>
 </div>
 <div class="field-block tight">
@@ -73,8 +73,16 @@
 </div>
 </div>
 <div class="message-info field-help" id="freesslProviderNote">
-                        🔎 <strong>Let's Encrypt:</strong> hỗ trợ wildcard + multi-domain. Nếu chỉ nhập domain gốc, hệ thống tự thêm <strong>www</strong>.
+                        <strong>Let's Encrypt:</strong> hỗ trợ wildcard + multi-domain. Nếu chỉ nhập domain gốc, hệ thống tự thêm <strong>www</strong>.
                     </div>
+<div class="field-block tight" id="freesslEabFields" style="display:none;">
+<label class="field-label">EAB — External Account Binding (chỉ ZeroSSL / SSL.com)</label>
+<div class="inline-input-row">
+<input class="freessl-input" id="freesslEabKid" autocomplete="off" placeholder="EAB KID" type="text"/>
+<input class="freessl-input" id="freesslEabHmac" autocomplete="off" placeholder="EAB HMAC Key" type="password"/>
+</div>
+<div class="field-help">Lấy ở dashboard của nhà cung cấp (ZeroSSL: Developer / EAB Credentials; SSL.com: ACME / External Account Binding). EAB chỉ dùng cho lần tạo order này, không lưu lại trên server.</div>
+</div>
 </div>
 <div class="field-block loose">
 <label class="field-label">
@@ -94,17 +102,18 @@
 <button class="btn btn-green" id="freesslStartBtn" onclick="freeSslStart()">
                     <span class="icon" data-lucide="rocket"></span> Bắt đầu — Tạo CSR &amp; Gửi Order
                 </button>
+<div class="message" id="freesslMessage" style="margin-top:12px"></div>
 </div>
 <div aria-hidden="true" class="freessl-storage-backdrop" id="freesslStorageBackdrop" onclick="freeSslToggleStorage(false)"></div>
 <aside aria-hidden="true" aria-label="Danh sách SSL đã lưu" class="freessl-storage-sidebar" id="freesslStorageSidebar">
 <div class="freessl-storage-sidebar-header">
 <h3><span class="icon" data-lucide="archive"></span> Danh sách SSL đã lưu</h3>
-<button class="btn btn-secondary btn-compact" onclick="freeSslToggleStorage(false)">✕</button>
+<button class="btn btn-secondary btn-compact" onclick="freeSslToggleStorage(false)" aria-label="Đóng danh sách SSL đã lưu"><span class="icon" data-lucide="x"></span></button>
 </div>
 <div class="freessl-storage-sidebar-body">
 <div class="freessl-storage-toolbar">
 <input class="freessl-input" id="freesslStoredSearch" onkeydown="if(event.key==='Enter'){freeSslLoadStoredList();}" placeholder="Tìm domain đã lưu..." type="text"/>
-<button class="btn btn-secondary" onclick="freeSslLoadStoredList()">🔄 Tải danh sách</button>
+<button class="btn btn-secondary" onclick="freeSslLoadStoredList()"><span class="icon" data-lucide="rotate-cw"></span> Tải danh sách</button>
 </div>
 <div class="freessl-storage-list" id="freesslStoredList">
 <div class="freessl-storage-empty">Chưa có SSL nào được lưu.</div>
@@ -115,17 +124,17 @@
 <div class="freessl-card" id="freesslChallengeCard" style="display:none;">
 <h3><span class="icon" data-lucide="clipboard"></span> Bước 2: Thực hiện xác thực</h3>
 <div class="message-info mb-16">
-                    ⚠️ Vui lòng thực hiện cấu hình bên dưới trước khi nhấn <strong>Check</strong>.
+                    <span class="icon" data-lucide="triangle-alert"></span> Vui lòng thực hiện cấu hình bên dưới trước khi nhấn <strong>Check</strong>.
                     Hệ thống sẽ kiểm tra trước khi gửi yêu cầu xác thực đến nhà cung cấp ACME.
                 </div>
 <div id="freesslChallengeList"></div>
 <!-- Step 3: Pre-check -->
 <div class="freessl-action-row">
 <button class="btn btn-primary" id="freesslVerifyBtn" onclick="freeSslCheck()">
-                        🔎 Bước 3: Kiểm tra xác thực (Pre-check)
+                        <span class="icon" data-lucide="search-check"></span> Bước 3: Kiểm tra xác thực (Pre-check)
                     </button>
 <button class="btn btn-orange" id="freesslRetryBtn" onclick="freeSslRetryCurrentStep()" style="display:none;">
-                        🔁 Retry bước xác thực
+                        <span class="icon" data-lucide="rotate-cw"></span> Retry bước xác thực
                     </button>
 </div>
 <div class="freessl-log-box" id="freesslLogBox" style="display:none;"></div>
@@ -135,7 +144,7 @@
 <div class="freessl-card" id="freesslFinalizeCard" style="display:none;">
 <h3><span class="icon" data-lucide="flag"></span> Bước 4: Nhận chứng chỉ</h3>
 <div class="message-success mb-16">
-                    ✅ Xác thực đã sẵn sàng! Nhấn nút bên dưới để nhà cung cấp ACME cấp chứng chỉ.
+                    <span class="icon" data-lucide="check"></span> Xác thực đã sẵn sàng! Nhấn nút bên dưới để nhà cung cấp ACME cấp chứng chỉ.
                     Quá trình có thể mất 10–60 giây.
                 </div>
 <button class="btn btn-green" id="freesslFinalizeBtn" onclick="freeSslFinalize()">
@@ -147,7 +156,7 @@
 <div class="spinner"></div>
 <p id="freesslLoadingText">Đang xử lý...</p>
 </div>
-<div class="message" id="freesslMessage"></div>
+
 <!-- Live Logs Card -->
 <div class="freessl-card" id="freesslLogCard" style="margin-top: 20px;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
@@ -213,7 +222,7 @@
 </div>
 </div>
 <div class="center-reset">
-<button class="btn btn-green" onclick="freeSslReset()">🔄 Cấp chứng chỉ mới</button>
+<button class="btn btn-green" onclick="freeSslReset()"><span class="icon" data-lucide="rotate-cw"></span> Cấp chứng chỉ mới</button>
 </div>
 </div>
 </div>

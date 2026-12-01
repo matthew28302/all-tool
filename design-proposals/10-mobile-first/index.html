@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10 — Mobile First · all-tool</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--ink:#1a1a2e;--mut:#6b7280;--line:#e8e8ef;--bg:#f6f6f9;--card:#fff;--acc:#6d28d9;--acc2:#ede9fe;--ok:#047857}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.5}
+button{font:inherit}
+header{padding:18px 20px 6px;max-width:720px;margin:0 auto}
+header .row{display:flex;align-items:center;gap:10px}
+.logo{font-size:19px;font-weight:800}
+.logo span{color:var(--acc)}
+.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:2px 9px;background:#fef3c7;color:#92400e}
+header p{color:var(--mut);font-size:13.5px;margin-top:2px}
+main{max-width:720px;margin:0 auto;padding:6px 16px 140px}
+.screen{display:none}
+.screen.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(26,26,46,.05)}
+.card h1{font-size:18px;font-weight:800}
+.card h2{font-size:15px;font-weight:800;margin-bottom:8px}
+.hint{font-size:13px;color:var(--mut);margin-top:4px}
+label{display:block;font-size:13px;font-weight:700;margin:14px 0 6px}
+label:first-child{margin-top:10px}
+.input{width:100%;height:52px;border:1.5px solid #d4d4de;border-radius:14px;padding:0 14px;font-size:16px;background:#fff}
+.input:focus{outline:3px solid #ddd6fe;border-color:var(--acc)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;border:1.5px solid #d4d4de;background:#fff;border-radius:999px;font-size:14px;font-weight:700;padding:8px 16px;cursor:pointer;color:#374151}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.seg{display:flex;background:#ececf1;border-radius:12px;padding:4px;gap:4px}
+.seg button{flex:1;border:0;background:none;min-height:44px;border-radius:9px;font-size:14px;font-weight:700;color:#555;cursor:pointer}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink)}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:11px 2px;border-bottom:1px solid #f0f0f5;font-size:14.5px}
+.kv:last-child{border-bottom:0}
+.kv .k{color:var(--mut)}
+.kv .v{font-weight:700;text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px}
+.kv .v.ok{color:var(--ok)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.steps{list-style:none}
+.steps li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid #f0f0f5}
+.steps li:last-child{border-bottom:0}
+.steps .n{flex:0 0 30px;height:30px;border-radius:50%;background:var(--acc2);color:var(--acc);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}
+.steps li.done .n{background:var(--acc);color:#fff}
+.steps b{display:block;font-size:14.5px}
+.steps span{font-size:13px;color:var(--mut)}
+/* sticky action */
+.actionbar{position:fixed;left:0;right:0;bottom:76px;z-index:30;display:flex;justify-content:center;padding:0 16px;pointer-events:none}
+.actionbar-in{width:100%;max-width:720px;display:flex;gap:10px;pointer-events:auto}
+.btn{flex:1;min-height:54px;border:0;border-radius:16px;font-size:16px;font-weight:800;cursor:pointer}
+.btn-p{background:var(--acc);color:#fff;box-shadow:0 6px 16px rgba(109,40,217,.35)}
+.btn-g{flex:0 0 auto;background:#fff;border:1.5px solid #d4d4de;color:#374151;padding:0 18px}
+/* bottom nav */
+.bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;justify-content:center;padding:0 0 calc(10px + env(safe-area-inset-bottom))}
+.bottomnav-in{width:100%;max-width:720px;margin:0 12px;background:#fff;border:1px solid var(--line);border-radius:22px;box-shadow:0 8px 28px rgba(26,26,46,.16);display:flex;padding:6px 4px}
+.navbtn{flex:1;border:0;background:none;min-height:56px;border-radius:16px;cursor:pointer;color:#6b7280;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:700}
+.navbtn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.navbtn.on{color:var(--acc);background:var(--acc2)}
+/* more sheet */
+.sheet{position:fixed;inset:0;z-index:50;display:none;background:rgba(0,0,0,.45);align-items:flex-end;justify-content:center}
+.sheet.open{display:flex}
+.sheet-in{width:100%;max-width:720px;background:#fff;border-radius:24px 24px 0 0;padding:18px 18px calc(20px + env(safe-area-inset-bottom))}
+.sheet-in h2{font-size:17px;margin-bottom:4px}
+.sheet-in p{font-size:13px;color:var(--mut);margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid button{border:1.5px solid var(--line);background:#fff;border-radius:14px;min-height:58px;font-size:14.5px;font-weight:700;text-align:left;padding:10px 14px;cursor:pointer}
+.grid button small{display:block;font-size:12px;color:var(--mut);font-weight:400}
+.close{width:100%;margin-top:12px;min-height:50px;border:0;border-radius:14px;background:#ececf1;font-weight:800;cursor:pointer}
+@media(min-width:721px){
+  header{padding-top:26px}
+  .bottomnav-in{max-width:560px}
+  .actionbar-in{max-width:560px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><span class="logo">all-tool <span>· 10</span></span><span class="badge">Ví dụ</span></div>
+  <p>Mobile-first — điều hướng dưới cùng, card xếp chồng, thao tác một tay.</p>
+</header>
+<main>
+  <!-- DNS CHECKER -->
+  <section class="screen on" id="scr-dns">
+    <div class="card">
+      <h1>DNS Checker</h1>
+      <p class="hint">Tra cứu bản ghi DNS của một domain qua resolver công cộng.</p>
+      <label for="d1">Domain</label>
+      <input class="input" id="d1" value="example.com" placeholder="vd: example.com">
+      <label>Loại bản ghi</label>
+      <div class="chips" id="chips">
+        <button type="button" class="chip on">A</button>
+        <button type="button" class="chip">AAAA</button>
+        <button type="button" class="chip on">CNAME</button>
+        <button type="button" class="chip on">MX</button>
+        <button type="button" class="chip">TXT</button>
+        <button type="button" class="chip">NS</button>
+        <button type="button" class="chip">SOA</button>
+        <button type="button" class="chip">CAA</button>
+      </div>
+      <label>Chế độ xem</label>
+      <div class="seg"><button type="button" class="on" onclick="seg(this)">Detail</button><button type="button" onclick="seg(this)">Basic</button></div>
+    </div>
+    <div class="card">
+      <h2>Kết quả <span class="badge">Ví dụ</span></h2>
+      <div class="kv"><span class="k">Domain</span><span class="v">example.com</span></div>
+      <div class="kv"><span class="k">A</span><span class="v">93.184.216.34</span></div>
+      <div class="kv"><span class="k">CNAME (www)</span><span class="v">example.com</span></div>
+      <div class="kv"><span class="k">MX</span><span class="v">10 mail.example.com</span></div>
+      <div class="kv"><span class="k">Resolver</span><span class="v">8.8.8.8 · 1.1.1.1</span></div>
+      <div class="kv"><span class="k">DNSSEC</span><span class="v ok">Đã ký · hợp lệ</span></div>
+      <div class="kv"><span class="k">Thời gian</span><span class="v">42 ms</span></div>
+      <p class="hint">Dữ liệu mẫu minh họa giao diện — không phải kết quả tra cứu thật.</p>
+    </div>
+  </section>
+
+  <!-- SSL CHECK -->
+  <section class="screen" id="scr-ssl">
+    <div class="card">
+      <h1>SSL Check</h1>
+      <p class="hint">Kiểm tra chứng chỉ SSL của một website.</p>
+      <label>Domain</label>
+      <input class="input" value="example.com" placeholder="vd: example.com">
+    </div>
+    <div class="card">
+      <h2>Kết quả <span class="badge">Ví dụ</span></h2>
+      <div class="kv"><span class="k">Trạng thái</span><span class="v ok">Hợp lệ</span></div>
+      <div class="kv"><span class="k">Còn lại</span><span class="v">56 ngày</span></div>
+      <div class="kv"><span class="k">Hết hạn</span><span class="v">26/01/2027</span></div>
+      <div class="kv"><span class="k">Cổng 443</span><span class="v ok">OK · TLS 1.3</span></div>
+      <div class="kv"><span class="k">Nhà cấp</span><span class="v">Let's Encrypt R11</span></div>
+    </div>
+  </section>
+
+  <!-- SSL FREE WIZARD -->
+  <section class="screen" id="scr-free">
+    <div class="card">
+      <h1>SSL Miễn Phí</h1>
+      <p class="hint">Cấp chứng chỉ Let's Encrypt miễn phí theo 5 bước.</p>
+      <label>Domain</label>
+      <input class="input" value="example.com" placeholder="vd: example.com">
+    </div>
+    <div class="card">
+      <h2>Tiến trình <span class="badge">Ví dụ</span></h2>
+      <ol class="steps">
+        <li class="done"><span class="n">1</span><div><b>Nhập Domain</b><span>example.com — đã nhập</span></div></li>
+        <li class="done"><span class="n">2</span><div><b>Xác thực</b><span>HTTP-01 — đã xác thực</span></div></li>
+        <li><span class="n">3</span><div><b>Pre-check</b><span>Kiểm tra DNS + cổng 80 trước khi cấp</span></div></li>
+        <li><span class="n">4</span><div><b>Nhận Cert</b><span>Nhận chứng chỉ + khóa riêng</span></div></li>
+        <li><span class="n">5</span><div><b>Hoàn tất</b><span>Tải về / cài đặt lên hosting</span></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- OTHER -->
+  <section class="screen" id="scr-other">
+    <div class="card">
+      <h1 id="other-title">Công cụ</h1>
+      <p class="hint">Màn mẫu dùng chung khung card của mẫu 10.</p>
+      <div class="kv"><span class="k">Domain</span><span class="v">example.com</span></div>
+      <div class="kv"><span class="k">Kết quả mẫu</span><span class="v">Hiển thị ở đây</span></div>
+    </div>
+  </section>
+</main>
+
+<div class="actionbar"><div class="actionbar-in">
+  <button class="btn btn-g" type="button">Xóa cache</button>
+  <button class="btn btn-p" type="button">Kiểm tra</button>
+</div></div>
+
+<nav class="bottomnav" aria-label="Điều hướng chính"><div class="bottomnav-in" id="nav">
+  <button type="button" class="navbtn on" data-screen="dns" data-name="DNS Checker"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14 0 18M12 3c-3 3.5-3 14 0 18"/></svg>DNS</button>
+  <button type="button" class="navbtn" data-screen="ssl" data-name="SSL Check"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>SSL</button>
+  <button type="button" class="navbtn" data-screen="free" data-name="SSL Miễn Phí"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>Free SSL</button>
+  <button type="button" class="navbtn" data-screen="other" data-name="Host Check"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Host</button>
+  <button type="button" class="navbtn" data-screen="other" data-name="Mail Test"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>Mail</button>
+  <button type="button" class="navbtn" id="moreBtn"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>Thêm</button>
+</div></nav>
+
+<div class="sheet" id="sheet"><div class="sheet-in">
+  <h2>Tất cả công cụ</h2>
+  <p>11 công cụ của all-tool — chọn để mở màn mẫu.</p>
+  <div class="grid" id="moreGrid"></div>
+  <button class="close" type="button" onclick="closeSheet()">Đóng</button>
+</div></div>
+
+<script>
+var MORE=[["Bulk DNS","Tra nhiều domain cùng lúc"],["DNS History","Lịch sử bản ghi DNS"],["Email Auth","SPF · DKIM · DMARC"],["Bulk SSL","Kiểm tra SSL hàng loạt"],["SSL Bundle","Gộp chứng chỉ + khóa"],["SSL Decoder","Giải mã chứng chỉ / CSR"]];
+var nav=document.getElementById('nav');
+function show(id,name,btn){
+  document.querySelectorAll('.navbtn').forEach(function(x){x.classList.remove('on')});
+  if(btn) btn.classList.add('on');
+  document.querySelectorAll('.screen').forEach(function(s){s.classList.remove('on')});
+  var el=document.getElementById(id==='dns'?'scr-dns':id==='ssl'?'scr-ssl':id==='free'?'scr-free':'scr-other');
+  if(el.id==='scr-other') document.getElementById('other-title').textContent=name||'Công cụ';
+  el.classList.add('on');
+  window.scrollTo(0,0);
+}
+nav.querySelectorAll('.navbtn[data-screen]').forEach(function(b){
+  b.addEventListener('click',function(){show(b.dataset.screen,b.dataset.name,b)});
+});
+document.querySelectorAll('#chips .chip').forEach(function(c){
+  c.addEventListener('click',function(){c.classList.toggle('on')});
+});
+function seg(btn){btn.parentNode.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});btn.classList.add('on');}
+var sheet=document.getElementById('sheet');
+document.getElementById('moreBtn').addEventListener('click',function(){sheet.classList.add('open')});
+function closeSheet(){sheet.classList.remove('open')}
+sheet.addEventListener('click',function(e){if(e.target===sheet)closeSheet()});
+var grid=document.getElementById('moreGrid');
+MORE.forEach(function(m){
+  var b=document.createElement('button'); b.type='button';
+  b.innerHTML=m[0]+'<small>'+m[1]+'</small>';
+  b.onclick=function(){closeSheet();show('other',m[0],null);};
+  grid.appendChild(b);
+});
+</script>
+</body>
+</html>

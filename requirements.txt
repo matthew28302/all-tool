@@ -1,9 +1,20 @@
-Flask
-Flask-Cors
-dnspython
-cryptography
-requests
-acme
-josepy
-waitress
-psycopg[binary]
+# All-Tool — dependencies (đã ghim version theo .venv-test, Python 3.12, ngày 30/11/2026)
+# Cài:  pip install -r requirements.txt
+# Kiểm tra version đang cài:  .venv-test/bin/pip freeze
+Flask==3.1.3
+Flask-Cors==6.0.5
+dnspython==2.9.2
+cryptography==50.0.2
+requests==2.34.2
+acme==5.10.0
+josepy==2.3.0
+waitress==3.0.2
+psycopg[binary]==3.3.9
+
+# --- Chỉ phục vụ dev/test local, KHÔNG cần khi chạy production ---
+# pytest: chạy test trong tests/ (pytest tests/)
+# playwright: smoke test trình duyệt cho 11 tab (tests/test_smoke_playwright.py)
+# rjsmin: build lại static/js/main.min.js từ static/js/main.js
+pytest==9.2.0
+playwright==1.65.2
+rjsmin==1.3.0

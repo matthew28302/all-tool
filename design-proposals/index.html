@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10 mẫu giao diện mới — all-tool</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background: #f4f5f7; color: #1a2233; line-height: 1.5; }
+  header { background: #0f2a2a; color: #fff; padding: 32px 24px 28px; }
+  header .wrap, main .wrap { max-width: 1180px; margin: 0 auto; }
+  header h1 { font-size: 26px; letter-spacing: -0.02em; }
+  header h1 span { color: #2dd4bf; }
+  header p { margin-top: 8px; color: #b8c6c6; max-width: 720px; font-size: 15px; }
+  header .meta { margin-top: 14px; font-size: 13px; color: #8fa8a8; }
+  header .meta b { color: #e6f2f2; }
+  main { padding: 28px 24px 48px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 20px; }
+  .card { background: #fff; border: 1px solid #e2e6ea; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+  .card:hover { border-color: #0f766e; }
+  .card img { width: 100%; aspect-ratio: 1280 / 900; object-fit: cover; object-position: top left; display: block; border-bottom: 1px solid #e2e6ea; background: #dfe3e8; }
+  .card .body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .card .num { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #0f766e; text-transform: uppercase; }
+  .card h2 { font-size: 18px; letter-spacing: -0.01em; }
+  .card p { font-size: 14px; color: #55606e; flex: 1; }
+  .card a.open { margin-top: 10px; display: inline-block; background: #006666; color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 9px 16px; border-radius: 8px; align-self: flex-start; }
+  .card a.open:hover { background: #004f4f; }
+  .card a.shot { font-size: 13px; color: #0f766e; text-decoration: none; }
+  .card a.shot:hover { text-decoration: underline; }
+  footer { padding: 0 24px 32px; color: #7a8494; font-size: 13px; }
+  footer .wrap { max-width: 1180px; margin: 0 auto; }
+  @media (max-width: 600px) { header h1 { font-size: 21px; } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>10 mẫu giao diện mới <span>— all-tool</span></h1>
+    <p>Các mẫu tĩnh chỉ để xem xét giao diện (không gọi API thật, dữ liệu trong mẫu đều là ví dụ). Mỗi mẫu bố cục lại toàn bộ web với cùng 11 công cụ: DNS Checker, Bulk DNS, DNS History, Host Check, Email Auth, Mail Test, Bulk SSL, SSL Check, SSL Bundle, SSL Decoder, SSL Miễn Phí.</p>
+    <p class="meta">Ngày làm: <b>01/12/2026</b> &nbsp;·&nbsp; Bấm <b>“Mở mẫu”</b> để xem đầy đủ &nbsp;·&nbsp; Ảnh chụp thật desktop 1280px, bản mobile 390px có trong báo cáo</p>
+  </div>
+</header>
+<main>
+  <div class="wrap">
+    <div class="grid">
+
+      <article class="card">
+        <img src="thumbs/01-dark-terminal-desktop.png" alt="Mẫu 01 Dark Terminal">
+        <div class="body">
+          <div class="num">Mẫu 01 · Dark Terminal</div>
+          <h2>Tối, monospace, như cửa sổ lệnh</h2>
+          <p>Nền gần đen, chữ mono, kết quả hiển thị như output lệnh dig, nav trái dạng cây thư mục. Hợp người quen terminal.</p>
+          <a class="open" href="01-dark-terminal/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/02-light-minimal-desktop.png" alt="Mẫu 02 Light Minimal">
+        <div class="body">
+          <div class="num">Mẫu 02 · Light Minimal</div>
+          <h2>Sáng, tối giản kiểu Linear</h2>
+          <p>Nền trắng, một accent duy nhất, top nav mảnh, nội dung cột hẹp căn giữa, chỉ viền hairline, không shadow.</p>
+          <a class="open" href="02-light-minimal/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/03-dense-dashboard-desktop.png" alt="Mẫu 03 Dense Dashboard">
+        <div class="body">
+          <div class="num">Mẫu 03 · Dense Dashboard</div>
+          <h2>Lưới panel dày, nhiều thông tin</h2>
+          <p>Top bar trạng thái, 4 thẻ thống kê, panel tra cứu + thống kê nhanh + lịch sử + cảnh báo ngay màn chính.</p>
+          <a class="open" href="03-dense-dashboard/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/04-topnav-command-desktop.png" alt="Mẫu 04 Top-nav + Command Bar">
+        <div class="body">
+          <div class="num">Mẫu 04 · Top-nav + Command Bar</div>
+          <h2>Nav ngang + thanh lệnh ⌘K</h2>
+          <p>Không sidebar. Thanh lệnh lớn tìm công cụ hoặc nhập domain check ngay, nội dung rộng thoáng bên dưới.</p>
+          <a class="open" href="04-topnav-command/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/05-launcher-cards-desktop.png" alt="Mẫu 05 Launcher Cards">
+        <div class="body">
+          <div class="num">Mẫu 05 · Launcher Cards</div>
+          <h2>Trang chủ lưới 11 card lớn</h2>
+          <p>Mỗi công cụ một card có icon màu riêng + mô tả một dòng. Bấm card mở công cụ, có nút quay lại trang chủ.</p>
+          <a class="open" href="05-launcher-cards/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/06-split-workspace-desktop.png" alt="Mẫu 06 Split Workspace">
+        <div class="body">
+          <div class="num">Mẫu 06 · Split Workspace</div>
+          <h2>Chia đôi kiểu IDE</h2>
+          <p>Trái là cấu hình (domain, loại bản ghi, tùy chọn), phải là kết quả dạng terminal tối. Nhập và xem cùng lúc.</p>
+          <a class="open" href="06-split-workspace/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/07-editorial-warm-desktop.png" alt="Mẫu 07 Editorial Warm">
+        <div class="body">
+          <div class="num">Mẫu 07 · Editorial Warm</div>
+          <h2>Giấy ấm, serif, kiểu biên tập</h2>
+          <p>Nền giấy #faf7f2, tiêu đề serif, accent nâu đất, nav trái dạng “mục lục” đánh số 01–11, spacing rộng.</p>
+          <a class="open" href="07-editorial-warm/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/08-dark-glass-desktop.png" alt="Mẫu 08 Dark Glass">
+        <div class="body">
+          <div class="num">Mẫu 08 · Dark Glass</div>
+          <h2>Tối sâu, panel nổi viền mỏng</h2>
+          <p>Nền #0b0c0e, panel #16181d, 4 thẻ số liệu lớn trên cùng, accent teal. Không gradient tím-xanh, không blur nặng.</p>
+          <a class="open" href="08-dark-glass/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/09-data-table-first-desktop.png" alt="Mẫu 09 Data-table-first">
+        <div class="body">
+          <div class="num">Mẫu 09 · Data-table-first</div>
+          <h2>Bảng dày đặc, hàng thấp</h2>
+          <p>Kết quả là bảng 14 dòng có lọc nhanh, header sticky, chữ giá trị monospace 12px. Gọn nhất khi làm số lượng lớn.</p>
+          <a class="open" href="09-data-table-first/">Mở mẫu →</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <img src="thumbs/10-mobile-first-desktop.png" alt="Mẫu 10 Mobile-first">
+        <div class="body">
+          <div class="num">Mẫu 10 · Mobile-first</div>
+          <h2>Nav dưới cùng, thao tác một tay</h2>
+          <p>Thanh điều hướng dưới (5 công cụ + “Thêm”), card xếp chồng, nút “Kiểm tra” sticky. Trên desktop giữ cột 720px căn giữa.</p>
+          <a class="open" href="10-mobile-first/">Mở mẫu →</a>
+        </div>
+      </article>
+
+    </div>
+  </div>
+</main>
+<footer>
+  <div class="wrap">Ghi chú: các mẫu chỉ đổi giao diện — tính năng, API và dữ liệu của app thật không thay đổi. Chọn được mẫu ưng ý thì mới áp dụng vào app thật.</div>
+</footer>
+</body>
+</html>

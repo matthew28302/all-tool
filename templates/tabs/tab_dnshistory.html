@@ -9,8 +9,8 @@
 <div class="dns-search-row">
 <input class="dns-input" id="dnsHistoryInput" onkeypress="if(event.key==='Enter')checkDNSHistory()" placeholder="Nhập tên miền (vd: example.com)" type="text"/>
 <div class="dns-actions">
-<button class="btn btn-primary" id="checkHistoryBtn" onclick="checkDNSHistory()">🔎</button>
-<button class="btn btn-secondary" onclick="clearDNSHistory()"><span class="icon" data-lucide="trash-2"></span></button>
+<button class="btn btn-primary" id="checkHistoryBtn" onclick="checkDNSHistory()" aria-label="Tra cứu DNS History"><span class="icon" data-lucide="search"></span> Tra cứu</button>
+<button class="btn btn-secondary" onclick="clearDNSHistory()" aria-label="Xóa kết quả DNS History"><span class="icon" data-lucide="trash-2"></span> Xóa</button>
 </div>
 </div>
 </div>
@@ -34,6 +34,7 @@
 </div>
 </div>
 </div>
+<div class="message" id="dnsHistoryMessage"></div>
 <div class="loading" id="dnsHistoryLoading">
 <div class="spinner"></div>
 <p class="dns-loading-note">Đang truy vấn các nguồn DNS miễn phí...</p>
@@ -41,7 +42,7 @@
 <div class="results-container" id="dnsHistoryResults">
 <div class="dns-card dns-results-panel">
 <div class="dns-section-head">
-<div class="section-title">🕰️ DNS History Results</div>
+<div class="section-title"><span class="icon" data-lucide="history"></span> DNS History Results</div>
 <div class="dns-head-actions">
 <div class="dns-section-chip" id="dnsHistoryCountChip">0 records</div>
 </div>

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Mẫu 04 — Top-nav + Command Bar | all-tool</title>
+<style>
+  :root{
+    --nav:#0e1a2b; --nav2:#16283f; --accent:#006666; --accent-soft:#e3f2f2;
+    --bg:#f3f5f7; --card:#ffffff; --text:#17222e; --muted:#66788a; --line:#dde4ea;
+    --ok:#0a7d4f; --ok-bg:#e2f4ea; --mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
+  a{color:inherit;text-decoration:none}
+  button{font:inherit;cursor:pointer}
+
+  /* ===== Top nav ===== */
+  .topnav{background:var(--nav);color:#e8eef4;position:sticky;top:0;z-index:50}
+  .topnav-in{max-width:1180px;margin:0 auto;padding:0 20px;display:flex;align-items:center;gap:8px;height:52px}
+  .logo{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px;letter-spacing:.2px;white-space:nowrap;margin-right:10px}
+  .logo-mark{width:28px;height:28px;border-radius:7px;background:var(--accent);display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px}
+  .logo small{font-weight:500;color:#8fa3b8;font-size:11px}
+  .navlinks{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1}
+  .navlinks::-webkit-scrollbar{display:none}
+  .navlinks button{background:none;border:0;color:#b8c6d4;padding:7px 10px;border-radius:7px;font-size:13px;white-space:nowrap}
+  .navlinks button:hover{color:#fff;background:var(--nav2)}
+  .navlinks button.active{color:#fff;background:var(--accent)}
+  .kbd-hint{display:flex;align-items:center;gap:6px;color:#8fa3b8;font-size:12px;white-space:nowrap}
+  kbd{font-family:var(--mono);font-size:11px;background:#22344d;border:1px solid #35506e;border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:#dbe6f0}
+
+  .wrap{max-width:1180px;margin:0 auto;padding:22px 20px 48px}
+
+  /* ===== Command bar ===== */
+  .cmd{position:relative;max-width:760px;margin:6px auto 26px}
+  .cmd-box{display:flex;align-items:center;gap:12px;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:14px 18px;box-shadow:0 8px 28px rgba(14,26,43,.10);transition:border-color .15s, box-shadow .15s}
+  .cmd-box:focus-within{border-color:var(--accent);box-shadow:0 8px 28px rgba(0,102,102,.18)}
+  .cmd-box svg{flex:none;color:var(--muted)}
+  .cmd-box input{flex:1;border:0;outline:0;font-size:16px;background:none;color:var(--text)}
+  .cmd-box input::placeholder{color:#93a2b0}
+  .cmd-box kbd{background:#eef2f5;border-color:#d3dce3;color:#55677a}
+  .cmd-list{position:absolute;left:0;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 44px rgba(14,26,43,.16);overflow:hidden;display:none;z-index:40}
+  .cmd-list.open{display:block}
+  .cmd-list button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;padding:11px 16px;font-size:14px}
+  .cmd-list button:hover,.cmd-list button.sel{background:var(--accent-soft)}
+  .cmd-list .ic{width:30px;height:30px;border-radius:8px;background:#eef2f5;display:grid;place-items:center;color:var(--accent);flex:none}
+  .cmd-list small{margin-left:auto;color:var(--muted);font-size:12px}
+  .cmd-empty{padding:14px 16px;color:var(--muted);font-size:13px;display:none}
+
+  /* ===== Tool screens ===== */
+  .screen{display:none}
+  .screen.active{display:block}
+  .screen-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .screen-head h1{font-size:21px;font-weight:700}
+  .screen-head p{color:var(--muted);font-size:13px}
+  .badge{font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);border-radius:20px;padding:3px 9px}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px}
+  .card h2{font-size:14px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  .card h2 .tag{margin-left:auto;font-size:11px;font-weight:600;color:var(--muted);background:#f0f3f5;border:1px solid var(--line);border-radius:20px;padding:2px 8px}
+
+  .form-row{display:flex;gap:10px;flex-wrap:wrap}
+  .input{flex:1;min-width:220px;height:42px;border:1.5px solid var(--line);border-radius:9px;padding:0 13px;font-size:15px;font-family:var(--mono);outline:0;background:#fff}
+  .input:focus{border-color:var(--accent)}
+  .seg{display:inline-flex;border:1.5px solid var(--line);border-radius:9px;overflow:hidden;height:42px}
+  .seg button{border:0;background:#fff;padding:0 15px;font-size:13px;font-weight:600;color:var(--muted)}
+  .seg button.active{background:var(--accent);color:#fff}
+  .btn{height:42px;padding:0 20px;border-radius:9px;border:0;font-size:14px;font-weight:700}
+  .btn-primary{background:var(--accent);color:#fff}
+  .btn-primary:hover{background:#005252}
+  .btn-ghost{background:#fff;border:1.5px solid var(--line);color:var(--text)}
+  .btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
+
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{border:1.5px solid var(--line);background:#fff;border-radius:20px;padding:6px 14px;font-size:13px;font-weight:600;font-family:var(--mono);color:#43566a}
+  .chip:hover{border-color:var(--accent)}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .chip-label{font-size:12px;color:var(--muted);align-self:center;margin-right:2px}
+
+  /* results */
+  .res-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .pill-ok{background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:13px;border-radius:20px;padding:4px 12px}
+  .res-meta{color:var(--muted);font-size:12.5px;font-family:var(--mono)}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th{text-align:left;color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.5px;padding:7px 10px;border-bottom:1px solid var(--line)}
+  td{padding:9px 10px;border-bottom:1px solid #eef2f5;vertical-align:top}
+  td.mono,.mono{font-family:var(--mono);font-size:13px}
+  tr:last-child td{border-bottom:0}
+  .ttl{font-weight:700}
+  .kv{display:grid;grid-template-columns:170px 1fr;gap:7px 14px;font-size:13.5px}
+  .kv dt{color:var(--muted)}
+  .kv dd{font-family:var(--mono);font-size:13px}
+  .note{margin-top:12px;font-size:12.5px;color:var(--muted);background:#f7f9fa;border:1px dashed var(--line);border-radius:9px;padding:9px 12px}
+
+  /* wizard (SSL Free) */
+  .steps{display:flex;gap:0;margin-bottom:16px;overflow-x:auto}
+  .step{flex:1;min-width:110px;text-align:center;padding:10px 6px;border-bottom:3px solid var(--line);color:var(--muted);font-size:12.5px;font-weight:600}
+  .step b{display:block;font-size:13px;color:var(--text)}
+  .step.done{border-color:var(--accent);color:var(--accent)}
+  .step.now{border-color:var(--accent);color:var(--accent)}
+  .step.now b{color:var(--accent)}
+
+  .foot{max-width:1180px;margin:0 auto;padding:0 20px 26px;color:#8fa3b8;font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .foot b{color:#66788a}
+
+  @media (max-width:640px){
+    .wrap{padding:16px 14px 36px}
+    .kbd-hint{display:none}
+    .cmd-box{padding:12px 14px}
+    .cmd-box input{font-size:15px}
+    .screen-head h1{font-size:18px}
+    .kv{grid-template-columns:1fr;gap:2px}
+    .kv dd{margin-bottom:8px}
+    .btn{flex:1}
+    .form-row{flex-direction:column}
+    .form-row .input{flex:none;width:100%}
+    .seg{width:100%}
+    .seg button{flex:1}
+    th:nth-child(2),td:nth-child(2){display:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="topnav">
+  <div class="topnav-in">
+    <a class="logo" href="#" onclick="return false"><span class="logo-mark">a/t</span>all-tool <small>mẫu 04 · top-nav + command bar</small></a>
+    <nav class="navlinks" id="navlinks"></nav>
+    <span class="kbd-hint">Tìm nhanh <kbd>Ctrl</kbd><kbd>K</kbd></span>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- Command bar -->
+  <div class="cmd">
+    <div class="cmd-box">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="cmdInput" type="text" placeholder="Tìm công cụ hoặc nhập domain để check ngay…" autocomplete="off" spellcheck="false">
+      <kbd>⌘ K</kbd>
+    </div>
+    <div class="cmd-list" id="cmdList"></div>
+    <div class="cmd-list cmd-empty" id="cmdEmpty">Không tìm thấy công cụ nào khớp “<span id="cmdEmptyQ"></span>”.</div>
+  </div>
+
+  <!-- ============ DNS CHECKER ============ -->
+  <section class="screen active" id="screen-dns">
+    <div class="screen-head"><h1>DNS Checker</h1><span class="badge">Công cụ chính</span><p>Tra cứu bản ghi DNS của một domain qua nhiều resolver.</p></div>
+
+    <div class="card">
+      <div class="form-row">
+        <input class="input" type="text" value="example.com" placeholder="vd: example.com" spellcheck="false">
+        <div class="seg" id="modeSeg">
+          <button class="active" type="button">Detail</button>
+          <button type="button">Basic</button>
+        </div>
+        <button class="btn btn-primary" type="button">Kiểm tra</button>
+        <button class="btn btn-ghost" type="button">Xóa cache</button>
+      </div>
+      <div class="chips" id="dnsChips">
+        <span class="chip-label">Loại bản ghi:</span>
+        <button class="chip on" type="button">A</button>
+        <button class="chip" type="button">AAAA</button>
+        <button class="chip on" type="button">CNAME</button>
+        <button class="chip on" type="button">MX</button>
+        <button class="chip" type="button">TXT</button>
+        <button class="chip" type="button">NS</button>
+        <button class="chip" type="button">SOA</button>
+        <button class="chip" type="button">CAA</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Kết quả tra cứu <span class="tag">Ví dụ — dữ liệu mẫu, chưa chạy check thật</span></h2>
+      <div class="res-head">
+        <span class="pill-ok">● example.com — phân giải thành công</span>
+        <span class="res-meta">Resolver: 8.8.8.8 · 1.1.1.1 &nbsp;·&nbsp; Thời gian: 42 ms &nbsp;·&nbsp; DNSSEC: hợp lệ</span>
+      </div>
+      <table>
+        <thead><tr><th style="width:90px">Loại</th><th>Tên</th><th>Giá trị</th><th style="width:80px">TTL</th></tr></thead>
+        <tbody>
+          <tr><td class="mono ttl">A</td><td class="mono">example.com</td><td class="mono">93.184.216.34</td><td class="mono">3600</td></tr>
+          <tr><td class="mono ttl">MX</td><td class="mono">example.com</td><td class="mono">10 mail.example.com</td><td class="mono">3600</td></tr>
+          <tr><td class="mono ttl">NS</td><td class="mono">example.com</td><td class="mono">a.iana-servers.net</td><td class="mono">172800</td></tr>
+          <tr><td class="mono ttl">TXT</td><td class="mono">example.com</td><td class="mono">v=spf1 -all</td><td class="mono">3600</td></tr>
+        </tbody>
+      </table>
+      <div class="note">Ví dụ: kết quả trên là dữ liệu mẫu minh họa giao diện. Nhập domain rồi bấm <b>Kiểm tra</b> để tra cứu thật trong bản đầy đủ.</div>
+    </div>
+  </section>
+
+  <!-- ============ SSL CHECK ============ -->
+  <section class="screen" id="screen-ssl-check">
+    <div class="screen-head"><h1>SSL Check</h1><p>Kiểm tra chứng chỉ SSL, ngày hết hạn và cổng 443.</p></div>
+    <div class="card">
+      <div class="form-row">
+        <input class="input" type="text" value="example.com" placeholder="vd: example.com" spellcheck="false">
+        <button class="btn btn-primary" type="button">Kiểm tra</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Kết quả kiểm tra <span class="tag">Ví dụ — dữ liệu mẫu</span></h2>
+      <div class="res-head"><span class="pill-ok">● Chứng chỉ hợp lệ — 56 ngày còn lại</span><span class="res-meta">Cổng 443: OK · TLS 1.3</span></div>
+      <dl class="kv">
+        <dt>Domain</dt><dd>example.com</dd>
+        <dt>Nhà phát hành</dt><dd>Let's Encrypt Authority X3</dd>
+        <dt>Còn hiệu lực đến</dt><dd>27/01/2027 (56 ngày)</dd>
+        <dt>Thuật toán</dt><dd>RSA 2048 · SHA256</dd>
+        <dt>Cổng 443</dt><dd>Mở — bắt tay TLS thành công</dd>
+      </dl>
+      <div class="note">Ví dụ: dữ liệu mẫu minh họa giao diện.</div>
+    </div>
+  </section>
+
+  <!-- ============ SSL MIỄN PHÍ ============ -->
+  <section class="screen" id="screen-ssl-free">
+    <div class="screen-head"><h1>SSL Miễn Phí</h1><p>Cấp chứng chỉ SSL miễn phí qua Let's Encrypt, 5 bước.</p></div>
+    <div class="card">
+      <div class="steps">
+        <div class="step done"><b>1 · Nhập Domain</b>example.com</div>
+        <div class="step done"><b>2 · Xác thực</b>HTTP-01</div>
+        <div class="step now"><b>3 · Pre-check</b>đang ở bước này</div>
+        <div class="step"><b>4 · Nhận Cert</b>chưa tới</div>
+        <div class="step"><b>5 · Hoàn tất</b>tải file PFX</div>
+      </div>
+      <div class="form-row">
+        <input class="input" type="text" value="example.com" placeholder="vd: example.com" spellcheck="false">
+        <button class="btn btn-primary" type="button">Tiếp tục</button>
+      </div>
+      <div class="note">Ví dụ: wizard mẫu minh họa giao diện — các bước hiển thị sẵn, chưa chạy xác thực thật.</div>
+    </div>
+  </section>
+
+  <!-- ============ GENERIC TOOL ============ -->
+  <section class="screen" id="screen-generic">
+    <div class="screen-head"><h1 id="genTitle">Công cụ</h1><p id="genDesc"></p></div>
+    <div class="card">
+      <div class="form-row">
+        <input class="input" id="genInput" type="text" value="example.com" placeholder="vd: example.com" spellcheck="false">
+        <button class="btn btn-primary" type="button">Kiểm tra</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Kết quả <span class="tag">Ví dụ — dữ liệu mẫu</span></h2>
+      <p id="genResult" style="font-size:13.5px"></p>
+      <div class="note">Ví dụ: dữ liệu mẫu minh họa giao diện của công cụ này.</div>
+    </div>
+  </section>
+
+</div>
+
+<footer class="foot">
+  <span><b>all-tool</b> — Mẫu 04 · Top-nav + Command Bar (giao diện tĩnh, chỉ để xem xét)</span>
+  <span>11 công cụ · DNS · SSL · Email</span>
+</footer>
+
+<script>
+var TOOLS=[
+ {id:"dns",name:"DNS Checker",desc:"Tra cứu bản ghi DNS của một domain qua nhiều resolver.",ex:"A 93.184.216.34 · MX 10 mail.example.com · Resolver 8.8.8.8 / 1.1.1.1 · DNSSEC hợp lệ."},
+ {id:"bulk-dns",name:"Bulk DNS",desc:"Tra cứu DNS hàng loạt nhiều domain cùng lúc.",ex:"3/3 domain đã tra cứu xong — example.com, example.org, example.net đều có bản ghi A."},
+ {id:"dns-history",name:"DNS History",desc:"Xem lịch sử thay đổi bản ghi DNS theo thời gian.",ex:"Bản ghi A đổi từ 93.184.215.14 sang 93.184.216.34 ngày 12/11/2026."},
+ {id:"host",name:"Host Check",desc:"Kiểm tra IP, hosting và vị trí máy chủ của domain.",ex:"IP 93.184.216.34 · Hosting: Edgecast · Vị trí: Hoa Kỳ · Reverse: dns.google."},
+ {id:"email-auth",name:"Email Auth",desc:"Kiểm tra SPF, DKIM và DMARC của domain.",ex:"SPF: pass · DKIM: pass · DMARC: pass (p=quarantine)."},
+ {id:"mail-test",name:"Mail Test",desc:"Gửi thử email để kiểm tra cấu hình SMTP.",ex:"SMTP kết nối thành công (port 587, STARTTLS) — thư test đã gửi tới hộp thư demo."},
+ {id:"bulk-ssl",name:"Bulk SSL",desc:"Kiểm tra chứng chỉ SSL hàng loạt nhiều domain.",ex:"3/3 chứng chỉ hợp lệ — sớm nhất hết hạn sau 56 ngày."},
+ {id:"ssl-check",name:"SSL Check",desc:"Kiểm tra chứng chỉ SSL, ngày hết hạn và cổng 443.",ex:"Hợp lệ, 56 ngày còn lại, cổng 443 OK."},
+ {id:"ssl-bundle",name:"SSL Bundle",desc:"Gộp chứng chỉ, khóa và chain thành file PFX.",ex:"Đã gộp cert + private key + chain — file all-tool-bundle.pfx sẵn sàng tải về."},
+ {id:"ssl-decoder",name:"SSL Decoder",desc:"Giải mã chứng chỉ, CSR và khóa để xem chi tiết.",ex:"CN=example.com · RSA 2048 · Hết hạn 27/01/2027 · SAN: example.com, www.example.com."},
+ {id:"ssl-free",name:"SSL Miễn Phí",desc:"Cấp chứng chỉ SSL miễn phí qua Let's Encrypt.",ex:"Wizard 5 bước: Nhập Domain → Xác thực → Pre-check → Nhận Cert → Hoàn tất."}
+];
+var ICON='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14 0 18M12 3c-3 3.5-3 14 0 18"/></svg>';
+
+function showTool(id){
+  var t=null; TOOLS.forEach(function(x){if(x.id===id)t=x;});
+  document.querySelectorAll("#navlinks button").forEach(function(b){b.classList.toggle("active",b.dataset.id===id);});
+  document.querySelectorAll(".screen").forEach(function(s){s.classList.remove("active");});
+  if(id==="dns")document.getElementById("screen-dns").classList.add("active");
+  else if(id==="ssl-check")document.getElementById("screen-ssl-check").classList.add("active");
+  else if(id==="ssl-free")document.getElementById("screen-ssl-free").classList.add("active");
+  else{
+    document.getElementById("genTitle").textContent=t.name;
+    document.getElementById("genDesc").textContent=t.desc;
+    document.getElementById("genResult").textContent=t.ex;
+    document.getElementById("screen-generic").classList.add("active");
+  }
+  document.getElementById("cmdList").classList.remove("open");
+  document.getElementById("cmdEmpty").style.display="none";
+  window.scrollTo({top:0});
+}
+
+/* nav */
+var nav=document.getElementById("navlinks");
+TOOLS.forEach(function(t){
+  var b=document.createElement("button");
+  b.type="button"; b.dataset.id=t.id; b.textContent=t.name;
+  b.addEventListener("click",function(){showTool(t.id);});
+  nav.appendChild(b);
+});
+nav.querySelector("button").classList.add("active");
+
+/* command bar filter */
+var cmdInput=document.getElementById("cmdInput"),
+    cmdList=document.getElementById("cmdList"),
+    cmdEmpty=document.getElementById("cmdEmpty");
+function renderCmd(q){
+  q=(q||"").trim().toLowerCase();
+  var hits=TOOLS.filter(function(t){return !q||t.name.toLowerCase().indexOf(q)>-1||t.desc.toLowerCase().indexOf(q)>-1||t.id.indexOf(q)>-1;});
+  cmdList.innerHTML="";
+  hits.forEach(function(t){
+    var b=document.createElement("button"); b.type="button";
+    b.innerHTML='<span class="ic">'+ICON+'</span><span><b>'+t.name+'</b><br><small style="margin:0;color:#66788a">'+t.desc+'</small></span><small>Enter ↵</small>';
+    b.addEventListener("click",function(){showTool(t.id);cmdInput.value="";});
+    cmdList.appendChild(b);
+  });
+  cmdList.classList.toggle("open",hits.length>0);
+  cmdEmpty.style.display=hits.length===0?"block":"none";
+  if(hits.length===0)document.getElementById("cmdEmptyQ").textContent=q;
+}
+cmdInput.addEventListener("focus",function(){renderCmd(cmdInput.value);});
+cmdInput.addEventListener("input",function(){renderCmd(cmdInput.value);});
+cmdInput.addEventListener("keydown",function(e){
+  if(e.key==="Enter"){var first=cmdList.querySelector("button");if(first)first.click();}
+  if(e.key==="Escape"){cmdList.classList.remove("open");cmdEmpty.style.display="none";cmdInput.blur();}
+});
+document.addEventListener("click",function(e){
+  if(!e.target.closest(".cmd")){cmdList.classList.remove("open");cmdEmpty.style.display="none";}
+});
+document.addEventListener("keydown",function(e){
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();cmdInput.focus();}
+});
+
+/* chips: chọn / bỏ chọn */
+document.querySelectorAll("#dnsChips .chip").forEach(function(c){
+  c.addEventListener("click",function(){c.classList.toggle("on");});
+});
+/* Detail / Basic */
+document.querySelectorAll("#modeSeg button").forEach(function(b){
+  b.addEventListener("click",function(){
+    document.querySelectorAll("#modeSeg button").forEach(function(x){x.classList.remove("active");});
+    b.classList.add("active");
+  });
+});
+</script>
+</body>
+</html>

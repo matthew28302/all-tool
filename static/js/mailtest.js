@@ -34,6 +34,41 @@
 
     let controller = null;
 
+    // Auth token (ALLTOOL_API_TOKEN, nhóm bảo mật 30/11): dùng chung apiFetch
+    // của main.js khi có (đã bọc token + hỏi khi 401); nếu main.js chưa tải
+    // thì dùng bản fallback tương đương ngay trong file này.
+    const __MAILTEST_TOKEN_KEY = 'alltool_api_token';
+    function __mailTestGetToken() {
+        try { return sessionStorage.getItem(__MAILTEST_TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function __mailTestSetToken(token) {
+        try {
+            if (token) sessionStorage.setItem(__MAILTEST_TOKEN_KEY, token);
+            else sessionStorage.removeItem(__MAILTEST_TOKEN_KEY);
+        } catch (e) {}
+    }
+    async function __mailTestApiFetch(url, options) {
+        if (typeof window.apiFetch === 'function') return window.apiFetch(url, options);
+        const doFetch = (token) => {
+            const headers = new Headers(options.headers || {});
+            if (token) headers.set('X-API-Token', token);
+            return fetch(url, { ...options, headers });
+        };
+        let resp = await doFetch(__mailTestGetToken());
+        if (resp.status !== 401) return resp;
+        // E3: không dùng window.prompt() modal — token nhập ở tab chính (hộp
+        // thoại inline của main.js); ở đây chỉ báo và trả 401 gốc.
+        setMessage('error', 'API yêu cầu token truy cập (X-API-Token). Hãy nhập token ở lần kiểm tra trước rồi thử lại.');
+        return resp;
+    }
+    // Lỗi API có cấu trúc {error: {code, message}} hoặc chuỗi cũ.
+    function __mailTestErrorMessage(data, fallback) {
+        const err = data && data.error;
+        if (err && typeof err === 'object') return err.message || fallback || 'Đã xảy ra lỗi.';
+        if (typeof err === 'string' && err) return err;
+        return fallback || 'Đã xảy ra lỗi.';
+    }
+
     function byId(id) {
         return document.getElementById(id);
     }
@@ -273,8 +308,8 @@
             '<div class="mailtest-summary-card ' + stateClass + '">' +
             '<div class="mailtest-summary-title">Tổng kết</div>' +
             '<div class="mailtest-summary-score">' + okCount + '/' + total + '</div>' +
-            '<div class="mailtest-summary-sub">' + escapeHtml(data.server || '') +
-            ' · ' + escapeHtml(data.username || '') + '</div>' +
+            '<div class="mailtest-summary-sub">' + escapeHtml(data.server || '') + '</div>' +
+            '<div class="mailtest-summary-sub">' + escapeHtml(data.username || '') + '</div>' +
             '</div>' +
             '<div class="mailtest-result-grid">' + results.map(renderResultCard).join('') + '</div>';
     }
@@ -332,7 +367,7 @@
         setLoading(true);
 
         try {
-            const response = await fetch('/api/mail-test', {
+            const response = await __mailTestApiFetch('/api/mail-test', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -356,7 +391,7 @@
             }
             if (controller !== currentController) return;
             if (!response.ok || data.error) {
-                throw new Error(data.error || ('HTTP ' + response.status));
+                throw new Error(__mailTestErrorMessage(data, 'HTTP ' + response.status));
             }
 
             renderResults(data);

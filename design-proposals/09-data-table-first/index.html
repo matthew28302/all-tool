@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>09 — Data Table First · all-tool</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--ink:#111827;--mut:#6b7280;--line:#e5e7eb;--bg:#f4f5f7;--panel:#fff;--acc:#0f766e;--accbg:#ccfbf1;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:13px;line-height:1.45}
+a{color:inherit;text-decoration:none}
+header{position:sticky;top:0;z-index:20;background:#111827;color:#fff}
+.topbar{max-width:1440px;margin:0 auto;display:flex;align-items:center;gap:14px;padding:0 14px;height:40px}
+.logo{font-weight:800;font-size:14px;letter-spacing:.02em;white-space:nowrap}
+.logo b{color:#5eead4}
+.tag{font-size:11px;color:#9ca3af;white-space:nowrap}
+.topbar .sp{flex:1}
+.pill{font-size:11px;border:1px solid #374151;border-radius:999px;padding:2px 9px;color:#d1d5db;white-space:nowrap}
+nav.tabs{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:40px;z-index:19}
+.tabs-in{max-width:1440px;margin:0 auto;display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none}
+.tabs-in::-webkit-scrollbar{display:none}
+.tab{border:0;background:none;font:inherit;font-size:12px;font-weight:600;color:#4b5563;padding:9px 10px 8px;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+.tab:hover{color:var(--ink)}
+.tab.on{color:var(--acc);border-bottom-color:var(--acc)}
+.tab .n{color:#9ca3af;font-weight:400;font-size:11px}
+main{max-width:1440px;margin:0 auto;padding:12px 14px 28px}
+.screen{display:none}
+.screen.on{display:block}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+h1{font-size:15px;font-weight:800}
+.sub{font-size:11.5px;color:var(--mut)}
+.input{flex:1 1 260px;min-width:200px;height:32px;border:1px solid #d1d5db;border-radius:6px;padding:0 10px;font:inherit;font-size:13px;background:#fff}
+.input:focus{outline:2px solid #99f6e4;border-color:var(--acc)}
+select.input{flex:0 0 auto;min-width:110px}
+.seg{display:inline-flex;border:1px solid #d1d5db;border-radius:6px;overflow:hidden;background:#fff}
+.seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:600;padding:0 12px;height:30px;cursor:pointer;color:#4b5563}
+.seg button.on{background:var(--acc);color:#fff}
+.btn{border:0;border-radius:6px;font:inherit;font-size:12.5px;font-weight:700;height:32px;padding:0 16px;cursor:pointer;white-space:nowrap}
+.btn-p{background:var(--acc);color:#fff}
+.btn-g{background:#fff;border:1px solid #d1d5db;color:#374151}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 8px}
+.chip{border:1px solid #d1d5db;background:#fff;border-radius:5px;font:inherit;font-size:11.5px;font-weight:600;padding:3px 9px;cursor:pointer;color:#374151}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.chip .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#9ca3af;margin-right:5px;vertical-align:1px}
+.chip.on .dot{background:#5eead4}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.meta span{font-size:11.5px;background:#fff;border:1px solid var(--line);border-radius:5px;padding:3px 8px;color:#374151}
+.meta b{color:var(--ink)}
+.meta .ok{color:#047857;font-weight:700}
+.badge{display:inline-block;font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 6px}
+.badge.ex{background:#fef3c7;color:#92400e;border:1px solid #fde68a}
+.badge.ok{background:#d1fae5;color:#065f46}
+.badge.info{background:#dbeafe;color:#1e40af}
+.tablewrap{background:#fff;border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:560px}
+table{width:100%;border-collapse:collapse;min-width:760px}
+thead th{position:sticky;top:0;background:#f9fafb;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);z-index:2}
+tbody td{padding:5px 10px;border-bottom:1px solid #f3f4f6;font-size:12px;vertical-align:top}
+tbody tr:hover{background:#f0fdfa}
+td.mono,.mono{font-family:var(--mono);font-size:12px}
+td.num{text-align:right;font-family:var(--mono);font-size:12px}
+th.num{text-align:right}
+.ttl{font-weight:700}
+.foot{font-size:11.5px;color:var(--mut);padding:8px 2px}
+.filter{flex:0 1 220px;min-width:150px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.card .k{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.card .v{font-size:16px;font-weight:800;margin-top:2px}
+.card .d{font-size:11.5px;color:var(--mut)}
+@media(max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}.tag{display:none}}
+@media(max-width:520px){
+  body{font-size:12.5px}
+  main{padding:10px 8px 24px}
+  .topbar{padding:0 10px}
+  .toolbar{flex-wrap:wrap}
+  .input{flex:1 1 100%}
+  .btn{padding:0 12px}
+  .seg button{padding:0 9px}
+  .tablewrap{max-height:480px}
+  table{min-width:640px}
+  .cards{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<header><div class="topbar">
+  <span class="logo">all-tool <b>· 09</b></span>
+  <span class="tag">Data-table-first — bảng là giao diện chính</span>
+  <span class="sp"></span>
+  <span class="pill">11 công cụ</span>
+  <span class="pill">Ví dụ · dữ liệu mẫu</span>
+</div></header>
+<nav class="tabs"><div class="tabs-in" id="tabs"></div></nav>
+<main>
+  <!-- DNS CHECKER -->
+  <section class="screen on" id="scr-dns">
+    <div class="toolbar">
+      <h1>DNS Checker</h1>
+      <span class="badge ex">Ví dụ</span>
+      <span class="sub">example.com · tra cứu qua 8.8.8.8 / 1.1.1.1 · DNSSEC: có chữ ký</span>
+    </div>
+    <div class="toolbar">
+      <input class="input" value="example.com" placeholder="vd: example.com" aria-label="Domain">
+      <div class="seg" role="group" aria-label="Chế độ xem">
+        <button type="button" class="on" onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.classList.remove('on'));this.classList.add('on')">Detail</button>
+        <button type="button" onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.classList.remove('on'));this.classList.add('on')">Basic</button>
+      </div>
+      <button class="btn btn-p" type="button">Kiểm tra</button>
+      <button class="btn btn-g" type="button">Xóa cache</button>
+    </div>
+    <div class="chips" id="chips">
+      <button type="button" class="chip on"><span class="dot"></span>A</button>
+      <button type="button" class="chip"><span class="dot"></span>AAAA</button>
+      <button type="button" class="chip on"><span class="dot"></span>CNAME</button>
+      <button type="button" class="chip on"><span class="dot"></span>MX</button>
+      <button type="button" class="chip"><span class="dot"></span>TXT</button>
+      <button type="button" class="chip"><span class="dot"></span>NS</button>
+      <button type="button" class="chip"><span class="dot"></span>SOA</button>
+      <button type="button" class="chip"><span class="dot"></span>CAA</button>
+    </div>
+    <div class="meta">
+      <span>Resolver: <b class="mono">8.8.8.8</b> · <b class="mono">1.1.1.1</b></span>
+      <span>DNSSEC: <b class="ok">Đã ký · hợp lệ</b></span>
+      <span>Tổng: <b>14 bản ghi</b></span>
+      <span>Thời gian: <b class="mono">42 ms</b></span>
+    </div>
+    <div class="toolbar">
+      <input class="input filter" id="q" placeholder="Lọc nhanh trong bảng… vd: 93.184" oninput="filterRows(this.value)">
+      <span class="sub" id="count">Hiển thị 14 / 14 dòng</span>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th style="width:64px">Loại</th><th>Tên</th><th>Giá trị</th><th style="width:70px">TTL</th><th style="width:90px" class="num">Thời gian</th><th style="width:110px">Trạng thái</th></tr></thead>
+        <tbody id="rows">
+          <tr><td><span class="badge info">A</span></td><td class="mono">example.com</td><td class="mono">93.184.216.34</td><td class="mono">3600</td><td class="num">38 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">A</span></td><td class="mono">example.com</td><td class="mono">93.184.216.35</td><td class="mono">3600</td><td class="num">38 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">AAAA</span></td><td class="mono">example.com</td><td class="mono">2606:2800:220:1:248:1893:25c8:1946</td><td class="mono">3600</td><td class="num">41 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">CNAME</span></td><td class="mono">www.example.com</td><td class="mono">example.com</td><td class="mono">3600</td><td class="num">36 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">CNAME</span></td><td class="mono">cdn.example.com</td><td class="mono">d1234.cloudfront.net</td><td class="mono">300</td><td class="num">44 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">MX</span></td><td class="mono">example.com</td><td class="mono">10 mail.example.com</td><td class="mono">3600</td><td class="num">39 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">MX</span></td><td class="mono">example.com</td><td class="mono">20 mail2.example.com</td><td class="mono">3600</td><td class="num">39 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">TXT</span></td><td class="mono">example.com</td><td class="mono">v=spf1 -all</td><td class="mono">3600</td><td class="num">40 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">TXT</span></td><td class="mono">_dmarc.example.com</td><td class="mono">v=DMARC1; p=reject</td><td class="mono">3600</td><td class="num">40 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">NS</span></td><td class="mono">example.com</td><td class="mono">a.iana-servers.net</td><td class="mono">86400</td><td class="num">45 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">NS</span></td><td class="mono">example.com</td><td class="mono">b.iana-servers.net</td><td class="mono">86400</td><td class="num">45 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">SOA</span></td><td class="mono">example.com</td><td class="mono">ns.icann.org. hostmaster.example.com. 2026120101</td><td class="mono">3600</td><td class="num">42 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">CAA</span></td><td class="mono">example.com</td><td class="mono">0 issue "letsencrypt.org"</td><td class="mono">3600</td><td class="num">43 ms</td><td><span class="badge ok">OK</span></td></tr>
+          <tr><td><span class="badge info">CAA</span></td><td class="mono">example.com</td><td class="mono">0 issuewild "letsencrypt.org"</td><td class="mono">3600</td><td class="num">43 ms</td><td><span class="badge ok">OK</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="foot">Bảng cuộn dọc, header dính trên cùng — thao tác với hàng chục bản ghi vẫn thấy cột. Dữ liệu trên là ví dụ minh họa, không phải kết quả tra cứu thật.</p>
+  </section>
+
+  <!-- SSL CHECK -->
+  <section class="screen" id="scr-ssl">
+    <div class="toolbar"><h1>SSL Check</h1><span class="badge ex">Ví dụ</span><span class="sub">example.com · cổng 443</span></div>
+    <div class="toolbar">
+      <input class="input" value="example.com" placeholder="vd: example.com">
+      <button class="btn btn-p" type="button">Kiểm tra</button>
+    </div>
+    <div class="cards">
+      <div class="card"><div class="k">Trạng thái</div><div class="v" style="color:#047857">Hợp lệ</div><div class="d">Chuỗi chứng chỉ đầy đủ</div></div>
+      <div class="card"><div class="k">Còn lại</div><div class="v">56 ngày</div><div class="d">Hết hạn 26/01/2027</div></div>
+      <div class="card"><div class="k">Cổng 443</div><div class="v" style="color:#047857">OK</div><div class="d">TLS 1.3 · phản hồi 41 ms</div></div>
+      <div class="card"><div class="k">Nhà cấp</div><div class="v" style="font-size:14px">Let's Encrypt</div><div class="d">R11 · RSA 2048</div></div>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Mục kiểm tra</th><th>Kết quả</th><th style="width:110px">Trạng thái</th></tr></thead>
+      <tbody>
+        <tr><td class="ttl">Chứng chỉ khớp domain</td><td class="mono">CN = example.com · SAN gồm www.example.com</td><td><span class="badge ok">Đạt</span></td></tr>
+        <tr><td class="ttl">Ngày hiệu lực</td><td class="mono">28/10/2026 → 26/01/2027 (90 ngày)</td><td><span class="badge ok">Đạt</span></td></tr>
+        <tr><td class="ttl">Chuỗi tin cậy</td><td class="mono">Leaf → R11 → ISRG Root X1</td><td><span class="badge ok">Đạt</span></td></tr>
+        <tr><td class="ttl">Giao thức</td><td class="mono">TLS 1.3 (TLS 1.2 dự phòng)</td><td><span class="badge ok">Đạt</span></td></tr>
+        <tr><td class="ttl">OCSP stapling</td><td class="mono">Bật</td><td><span class="badge ok">Đạt</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- PLACEHOLDER SCREENS -->
+  <section class="screen" id="scr-other">
+    <div class="toolbar"><h1 id="other-title">Công cụ</h1><span class="badge ex">Ví dụ</span></div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Mục</th><th>Giá trị mẫu</th><th style="width:110px">Trạng thái</th></tr></thead>
+      <tbody>
+        <tr><td class="ttl">Domain</td><td class="mono">example.com</td><td><span class="badge ok">OK</span></td></tr>
+        <tr><td class="ttl">Kết quả mẫu</td><td class="mono">Hiển thị ở đây khi chọn công cụ trên thanh tab</td><td><span class="badge info">Mẫu</span></td></tr>
+      </tbody>
+    </table></div>
+    <p class="foot">Mẫu 09 chỉ làm chi tiết màn DNS Checker và SSL Check; các công cụ còn lại dùng chung khung bảng này để giữ nhịp thiết kế.</p>
+  </section>
+</main>
+<script>
+var TOOLS=[["dns","DNS Checker"],["bulk-dns","Bulk DNS"],["dns-hist","DNS History"],["host","Host Check"],["email-auth","Email Auth"],["mail-test","Mail Test"],["bulk-ssl","Bulk SSL"],["ssl","SSL Check"],["bundle","SSL Bundle"],["decoder","SSL Decoder"],["free-ssl","SSL Miễn Phí"]];
+var tabs=document.getElementById('tabs');
+TOOLS.forEach(function(t,i){
+  var b=document.createElement('button');
+  b.type='button'; b.className='tab'+(i===0?' on':''); b.textContent=t[1];
+  b.onclick=function(){show(t[0],t[1],b);};
+  tabs.appendChild(b);
+});
+function show(id,name,btn){
+  document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});
+  btn.classList.add('on');
+  document.querySelectorAll('.screen').forEach(function(s){s.classList.remove('on')});
+  var el=document.getElementById(id==='ssl'?'scr-ssl':id==='dns'?'scr-dns':'scr-other');
+  if(el.id==='scr-other') document.getElementById('other-title').textContent=name;
+  el.classList.add('on');
+  window.scrollTo(0,0);
+}
+document.querySelectorAll('#chips .chip').forEach(function(c){
+  c.addEventListener('click',function(){c.classList.toggle('on')});
+});
+function filterRows(q){
+  q=(q||'').toLowerCase(); var n=0,total=0;
+  document.querySelectorAll('#rows tr').forEach(function(r){
+    total++;
+    var ok=r.textContent.toLowerCase().indexOf(q)>-1;
+    r.style.display=ok?'':'none'; if(ok)n++;
+  });
+  document.getElementById('count').textContent='Hiển thị '+n+' / '+total+' dòng';
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,236 @@
+/* all-tool — density.css
+ * Nhóm C (đợt gọn 01/12/2026): mật độ bảng / khu vực kết quả + mobile 390px.
+ * CHỈ override bằng cascade — load SAU polish.css, không sửa file CSS khác.
+ * Phạm vi: hàng / nội dung kết quả đông (bản ghi DNS, bulk DNS/SSL, danh sách
+ * cert Free SSL, DNS History, chain/info card). KHÔNG đụng:
+ * - nút / chip / form (nhóm A: .btn, .tab-btn, .dns-view-btn, .record-types label,
+ *   .copy-btn-small, .freessl-storage-actions .btn) — không thu nhỏ, không đổi
+ *   min-height; tap target cảm ứng giữ >= 44px;
+ * - chiều rộng layout / số cột grid (nhóm B);
+ * - trạng thái OK/lỗi (màu + chữ + viền giữ nguyên, không thu nhỏ pill trạng thái).
+ * Dữ liệu kỹ thuật không dưới ~12px: pill giá trị 0.74rem -> 0.78rem (~12.5px).
+ * Phân biệt hàng: viền hairline sẵn có + hover nền nhạt; bỏ nền zebra xen kẽ
+ * ở bulk (thừa vì mỗi hàng đã là card có viền).
+ */
+
+/* ---------- DNS: card bản ghi + resolver ---------- */
+.dns-record-grid {
+    gap: 10px;
+}
+.dns-record-header {
+    padding: 10px 12px;
+}
+.dns-record-body {
+    padding: 10px 12px;
+}
+.dns-record-subtitle {
+    margin-top: 2px;
+}
+.dns-resolver-grid {
+    gap: 8px;
+}
+.dns-resolver-card {
+    padding: 8px 10px;
+    gap: 6px;
+}
+.dns-resolver-top {
+    gap: 8px;
+}
+.dns-resolver-values {
+    gap: 4px;
+}
+/* Pill giá trị: bớt padding dọc, chữ lên ~12.5px cho vẫn đọc được. */
+.dns-record-value,
+.dns-empty-value {
+    padding: 3px 8px;
+    font-size: 0.78rem;
+}
+.record-value,
+.no-record {
+    padding: 3px 8px;
+}
+/* Compact view (đã gọn sẵn): siết thêm một nấc, cùng specificity với style.css. */
+#dnsRecords.compact-view .dns-record-body {
+    padding: 10px;
+}
+#dnsRecords.compact-view .dns-record-header {
+    padding: 10px 12px;
+}
+
+/* ---------- Bảng server-row (dạng bảng 3 cột) ---------- */
+.server-row {
+    padding: 8px 12px;
+}
+.record-col-header {
+    padding: 6px 12px;
+}
+
+/* ---------- Bulk DNS / Bulk SSL: hàng kết quả ---------- */
+.bulk-table {
+    gap: 8px;
+}
+.bulk-table-head {
+    padding: 8px 12px;
+}
+.bulk-table-row {
+    padding: 10px 12px;
+}
+/* Bỏ nền xen kẽ: mỗi hàng đã có viền hairline + hover, zebra chỉ thêm nhiễu. */
+.bulk-table-row:nth-child(even) {
+    background: #ffffff;
+}
+.bulk-table-row:hover {
+    background: var(--ui-surface-soft);
+}
+.bulk-domain-pill {
+    padding: 4px 10px;
+}
+.bulk-cell {
+    line-height: 1.4;
+}
+.bulk-value-lines {
+    gap: 4px;
+}
+.bulk-error-note {
+    margin-top: 6px;
+}
+
+/* ---------- DNS History: bucket / type card / record ---------- */
+.history-timeline {
+    gap: 12px;
+}
+.history-bucket-head {
+    padding: 8px 12px;
+}
+.history-record-list {
+    padding: 10px;
+    gap: 8px;
+}
+.history-type-grid {
+    padding: 10px;
+    gap: 8px;
+}
+.history-type-head {
+    padding: 8px 10px;
+}
+.history-type-body {
+    padding: 8px;
+    gap: 6px;
+}
+.history-record-item {
+    padding: 10px 12px;
+}
+.history-record-item:hover {
+    background: var(--ui-surface-soft);
+}
+.history-record-meta {
+    gap: 2px;
+}
+.history-summary-card {
+    padding: 12px;
+}
+
+/* ---------- Free SSL: danh sách cert đã cấp + hộp cert ---------- */
+.freessl-storage-list {
+    gap: 8px;
+}
+.freessl-storage-item {
+    padding: 10px 12px;
+}
+.freessl-storage-item:hover {
+    background: var(--ui-surface-soft);
+}
+.freessl-storage-meta {
+    margin-top: 6px;
+    gap: 6px;
+}
+.freessl-storage-toolbar {
+    margin-bottom: 10px;
+}
+.freessl-cert-box {
+    padding: 14px 16px;
+}
+.freessl-cert-box h4 {
+    margin-bottom: 8px;
+}
+
+/* ---------- Chain / info card / hàng kết quả lẻ ---------- */
+.certificate-chain-list {
+    gap: 8px;
+}
+.certificate-chain-grid {
+    gap: 8px 12px;
+}
+.cert-date-label,
+.cert-date-value {
+    padding: 5px 0;
+}
+.ssl-info-card,
+.host-info-card {
+    padding: 12px 14px;
+}
+.decode-info-item {
+    padding: 8px 12px;
+}
+.ssl-quick-item {
+    padding: 8px 12px;
+}
+.dnssec-row {
+    padding: 8px 12px;
+}
+.dns-stat-row {
+    padding: 8px 0;
+}
+.check-result-row {
+    padding: 8px 12px;
+    margin-bottom: 6px;
+}
+.email-auth-check-card {
+    padding: 12px;
+}
+.ssl-basic-row {
+    gap: 8px;
+}
+
+/* ---------- Mobile: xếp chồng gọn, không tràn, không bóp tap target ---------- */
+@media (max-width: 768px) {
+    /* Bảng kết quả (Bulk DNS/SSL) rộng hơn khung mobile: style.css khóa
+       .dns-results-panel overflow:hidden nên không vuốt ngang được, cột
+       MX/Nameserver bị cắt khỏi khung nhìn. Cho cuộn ngang ở mobile. */
+    .dns-results-panel {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    /* Bulk 1 cột: khoảng cách giữa các ô trong hàng xếp chồng. */
+    .bulk-table-row {
+        gap: 8px;
+    }
+    .dns-resolver-grid {
+        gap: 8px;
+    }
+    .history-record-list,
+    .history-type-grid {
+        padding: 8px;
+    }
+}
+
+@media (max-width: 480px) {
+    .dns-record-header,
+    .dns-record-body {
+        padding: 10px;
+    }
+    .bulk-table-row,
+    .history-record-item,
+    .freessl-storage-item {
+        padding: 10px;
+    }
+    /* Meta lịch sử (ngày/giờ, nowrap) xuống hàng riêng, căn trái thay vì
+       chen bên phải ở 390px — chỉ đổi vị trí, không đổi nội dung. */
+    .history-record-top {
+        flex-wrap: wrap;
+    }
+    .history-record-meta {
+        align-items: flex-start;
+        text-align: left;
+    }
+}

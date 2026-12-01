@@ -6,7 +6,7 @@
 <div class="ssl-shell">
 <div class="ssl-choice-grid" id="sslModeChooser">
 <button class="ssl-choice-card" onclick="setSSLInputMode('zip')" type="button">
-<div class="ssl-choice-icon">📤</div>
+<div class="ssl-choice-icon"><span class="icon" data-lucide="upload"></span></div>
 <div class="ssl-choice-title">Upload ZIP</div>
 <div class="ssl-choice-copy">Kéo thả hoặc chọn file ZIP để tự tách certificate bundle.</div>
 </button>
@@ -24,7 +24,7 @@
 <div class="ssl-mode-panel is-hidden" id="sslModePanel">
 <div class="ssl-mode-toolbar">
 <div class="ssl-mode-pill" id="sslModeLabel">Chọn phương thức nhập</div>
-<button class="btn btn-secondary btn-compact" onclick="resetSSLInputMode()" type="button">↩ Chọn lại phương thức</button>
+<button class="btn btn-secondary btn-compact" onclick="resetSSLInputMode()" type="button"><span class="icon" data-lucide="undo-2"></span> Chọn lại phương thức</button>
 </div>
 <div class="ssl-mode-section is-hidden-mode" id="sslZipSection">
 <div class="ssl-mode-card ssl-upload-card">
@@ -79,7 +79,7 @@
 </div>
 <div class="message" id="sslMessage"></div>
 <div class="ssl-quick-float is-hidden" id="sslQuickFloat">
-<button class="btn btn-secondary" onclick="openSslQuickPopupByMode()" type="button">📂 Hiển thị SSL</button>
+<button class="btn btn-secondary" onclick="openSslQuickPopupByMode()" type="button"><span class="icon" data-lucide="folder-open"></span> Hiển thị SSL</button>
 </div>
 <div class="ssl-result-area" id="sslResultArea">
 <div class="result-box">
@@ -102,7 +102,7 @@
 -----END PRIVATE KEY-----"></textarea>
 <div class="mt-12">
 <button class="btn btn-primary" disabled="" id="generateBtn" onclick="generatePemAndPfx()">
-                            🔧 Generate PEM, PFX &amp; ZIP Package
+                            <span class="icon" data-lucide="wrench"></span> Generate PEM, PFX &amp; ZIP Package
                         </button>
 </div>
 </div>
@@ -115,9 +115,9 @@
 <div class="ssl-quick-title" id="sslQuickTitle">Chọn SSL</div>
 <div class="ssl-quick-subtitle" id="sslQuickSubtitle"></div>
 </div>
-<button class="ssl-quick-close" onclick="closeSslQuickPopup()" type="button" aria-label="Đóng">✕</button>
+<button class="ssl-quick-close" onclick="closeSslQuickPopup()" type="button" aria-label="Đóng"><span class="icon" data-lucide="x"></span></button>
 </div>
-<input class="ssl-quick-search" id="sslQuickSearch" type="text" placeholder="🔍 Tìm kiếm theo từ khoá..." oninput="renderSslQuickList()" autocomplete="off"/>
+<input class="ssl-quick-search" id="sslQuickSearch" type="text" placeholder="Tìm kiếm theo từ khoá..." oninput="renderSslQuickList()" autocomplete="off"/>
 <div class="ssl-quick-list" id="sslQuickList"></div>
 </div>
 </div>

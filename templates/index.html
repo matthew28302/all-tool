@@ -2,10 +2,11 @@
 
 <html lang="vi">
 <head>
-<meta charset="utf_8"/>
+<meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-<title>Network Tools</title>
-<link href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'&gt;&lt;rect width='32' height='32' rx='6' fill='%23000'/&gt;&lt;rect x='2' y='2' width='13' height='13' fill='%23fff'/&gt;&lt;rect x='17' y='2' width='13' height='13' fill='%23000' stroke='%23fff' stroke-width='2'/&gt;&lt;rect x='2' y='17' width='13' height='13' fill='%23000' stroke='%23fff' stroke-width='2'/&gt;&lt;rect x='17' y='17' width='13' height='13' fill='%23fff'/&gt;&lt;/svg&gt;" rel="icon"/>
+<meta content="All-Tool — bộ công cụ kiểm tra DNS, SSL, WHOIS và xác thực email cho kỹ thuật viên hỗ trợ." name="description"/>
+<title>All-Tool — Công cụ kiểm tra DNS, SSL &amp; Email</title>
+<link href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23008080'/%3E%3Ctext x='16' y='23' font-family='Arial,sans-serif' font-size='19' font-weight='700' fill='%23fff' text-anchor='middle'%3EA%3C/text%3E%3Ccircle cx='24' cy='24' r='3' fill='%23ea9a1e'/%3E%3C/svg%3E" rel="icon"/>
 <link href="https://fonts.googleapis.com" rel="preconnect"/>
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" media="print" onload="this.media='all'" rel="stylesheet"/>
@@ -13,13 +14,36 @@
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap" rel="stylesheet"/>
 </noscript>
 <link href="{{ url_for('static', filename='css/style.min.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/buttons-forms.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/dns-chips.css') }}?v={{ asset_version }}" rel="stylesheet"/>
 <link href="{{ url_for('static', filename='css/mailtest.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/polish.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/layout.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/compact.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/density.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/dark-terminal.css') }}?v={{ asset_version }}" rel="stylesheet"/>
 </head>
 <body>
 <div class="container">
+<a class="skip-link" href="#main-content">Bỏ qua điều hướng, tới nội dung công cụ</a>
 <!-- Tab Navigation -->
 <div aria-label="Network tool tabs" class="tab-nav" role="tablist">
-<div class="nav-group-header">Mạng &amp; Tên Miền</div>
+<div class="brand brand-prompt"><span class="term-prompt">kiet@all-tool<span class="term-prompt-dim">:</span><span class="term-prompt-teal">~</span>$ <span class="term-cursor" aria-hidden="true"></span></span></div>
+<label class="visually-hidden" for="tabSelect">Chọn công cụ</label>
+<select class="tab-select" id="tabSelect" aria-label="Chọn công cụ">
+<option value="dns">DNS</option>
+<option value="bulkdns">Bulk DNS</option>
+<option value="dnshistory">DNS History</option>
+<option value="hostcheck">Host Check</option>
+<option value="emailauth">Email Auth</option>
+<option value="mailtest">Mail Test</option>
+<option value="bulkssl">Bulk SSL</option>
+<option value="sslcheck">SSL Check</option>
+<option value="ssl">SSL Bundle</option>
+<option value="ssldecoder">SSL Decoder</option>
+<option value="freessl">SSL Miễn Phí</option>
+</select>
+<div class="nav-group-header">Mạng và tên miền</div>
 <button aria-controls="tab-dns" aria-selected="true" class="tab-btn active" data-tab="dns" id="tabbtn-dns" onclick="switchTab('dns')" role="tab" tabindex="0">
 <span class="icon" data-lucide="search"></span> DNS
             </button>
@@ -39,7 +63,7 @@
 <span class="icon" data-lucide="mail"></span> Mail Test
             </button>
 <div class="nav-divider"></div>
-<div class="nav-group-header">Công Cụ SSL</div>
+<div class="nav-group-header">Công cụ SSL</div>
 <button aria-controls="tab-bulkssl" aria-selected="false" class="tab-btn" data-tab="bulkssl" id="tabbtn-bulkssl" onclick="switchTab('bulkssl')" role="tab" tabindex="-1">
 <span class="icon" data-lucide="shield"></span> Bulk SSL
 </button>
@@ -57,7 +81,7 @@
             </button>
 <div class="nav-divider"></div>
 </div>
-<div class="main-content-area">
+<div class="main-content-area" id="main-content">
 <!-- DNS Checker Tab -->
 {% include 'tabs/tab_dns.html' %}
 {% include 'tabs/tab_bulkdns.html' %}
@@ -80,9 +104,9 @@
 <script defer src="{{ url_for('static', filename='js/main.min.js') }}?v={{ asset_version }}"></script>
 <script defer src="{{ url_for('static', filename='js/sslportcheck.js') }}?v={{ asset_version }}"></script>
 <script defer src="{{ url_for('static', filename='js/mailtest.js') }}?v={{ asset_version }}"></script>
-<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script defer src="https://cdn.jsdelivr.net/npm/lucide@1.55.0/dist/umd/lucide.min.js" onload="lucide&&lucide.createIcons&&lucide.createIcons()"></script>
-<!-- jszip/forge KHÔNG tải sẵn: main.js tự lazy-load khi vào luồng SSL (đỡ ~385KB + ~2s cho lần mở trang đầu) -->
+<!-- L2 (01/12/2026): forge/jszip vendor vào static/vendor/, main.js tự
+     lazy-load local khi vào luồng SSL — không còn phụ thuộc cdnjs. -->
 </div></body>
 </html>

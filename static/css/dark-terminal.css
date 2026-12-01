@@ -1,0 +1,1281 @@
+/* all-tool — dark-terminal.css · Mẫu 01 dark-terminal (01/12/2026)
+ * Skin tối phủ lên toàn bộ 11 tab, load SAU CÙNG (sau density.css).
+ * CHỈ override bằng cascade — KHÔNG sửa style.css/style.min.css,
+ * buttons-forms.css, dns-chips.css, mailtest.css, polish.css, layout.css,
+ * compact.css, density.css, app.py, main.js hay text tiếng Việt.
+ *
+ * Cách hoạt động:
+ *  1. Redefine token :root sang palette mẫu (nền #0a0d0a, panel #0e130e,
+ *     panel2 #111711, line #22301f, line2 #2c3d28, chữ #c9d6c5, dim #7d8a78,
+ *     faint #55624f, green #4ade80, teal #2dd4bf, amber #fbbf24,
+ *     red #f87171, blue #60a5fa). Hầu hết rule cũ đi qua token nên đổi theo.
+ *  2. Override các màu cứng nền sáng còn sót (style.css/polish.css/
+ *     mailtest.css dùng #fff/#f8fafc/#f1f5f9/#e0f2fe... trực tiếp).
+ *  3. Override các inline style màu sáng do main.js sinh ra (không sửa
+ *     main.js): dùng attribute selector [style*="#..."] + !important,
+ *     xem mục 12 và 14g/14j. Chỉ dùng !important ở đó và 2 chỗ inline
+ *     trong template.
+ *  4. Giữ nguyên đợt gọn đã duyệt: nút 38px, chip ~34px, form 40px,
+ *     layout fluid, tap target cảm ứng >=44px — file này KHÔNG đổi
+ *     min-height/padding/size nào (trừ radius -> 2px theo mẫu).
+ *
+ * Quyết định khác mẫu gốc (ghi rõ):
+ *  - Focus ring: XANH LÁ #4ade80 thay vì amber (mẫu dùng green cho focus;
+ *    amber chỉ còn cho cảnh báo). Đổi so với quyết định "giữ amber" của v1.
+ *  - Chip DNS đã chọn: giữ ô checkbox vuông của app (✓ trắng trên nền xanh)
+ *    thay vì tiền tố "✓ " dạng text của mẫu — cùng ý đồ "nhìn là biết",
+ *    rõ hơn khi chip nhỏ 34px; màu theo đúng mẫu (#122013 + viền green).
+ *  - Nút "Danh sách SSL đã cấp": GIỮ nền ink #0f172a (quyết định đã chốt
+ *    đợt gọn) thay vì đổi theo mẫu; trên nền tối vẫn đọc được nhờ viền.
+ *  - Step bar Free SSL: giữ vòng tròn .step-num của app (mẫu không có),
+ *    chỉ đổi màu theo mẫu (done = green, now = #122013 + viền green).
+ *  - Header terminal mẫu (prompt + meta phải) KHÔNG thêm thanh header mới
+ *    (container height:100vh flex, thêm header dễ vỡ layout); prompt
+ *    `kiet@all-tool:~$` đặt vào khối brand của sidebar (xem index.html).
+ *  - Nút danger (Xóa): mẫu không có biến thể này; dùng nền red #f87171
+ *    chữ tối #1f0d0d (tương phản ~5.5:1), hover #dc2626 chữ trắng.
+ *  - Nút info/orange (Download/Copy...): mẫu không có; dùng blue #60a5fa
+ *    / amber #fbbf24 nền đặc chữ tối, cùng logic với nút chính.
+ *  - Bảng đông: giữ hairline + hover của đợt gọn (đã bỏ zebra), không
+ *    thêm nền xen kẽ — đủ quét mắt theo yêu cầu.
+ *  - Tiền tố cây ├── └──: dùng ::before nhưng phải đặt position: static
+ *    (style.css cũ để ::before absolute làm vạch active) và KHÔNG set
+ *    display trên .tab-nav .tab-btn (đã flex sẵn) — nếu set display:flex
+ *    ở đây sẽ phá rule mobile `.tab-btn { display: none }` của style.css.
+ *  - Chữ trong ô Bulk (.bulk-cell #0f172a) và ghi chú lỗi Bulk (#b91c1c)
+ *    quá tối trên nền tối nên phải override sang chữ sáng / red #f87171.
+ *  - .freessl-terminal-container của polish đang ép nền soft; terminal thật
+ *    bên trong (#freesslTerminalBody, .freessl-terminal-body) giữ nền #070a07.
+ */
+:root {
+    color-scheme: dark;
+    /* --- Primitive (map sang palette mẫu) --- */
+    --color-teal-700: #2dd4bf;   /* teal mẫu: accent phụ (text/border) */
+    --color-teal-600: #4ade80;   /* green mẫu: accent chính */
+    --color-teal-500: #4ade80;
+    --color-amber-600: #fbbf24;
+    --color-amber-500: #fbbf24;
+    --color-ink-900: #e6efe2;    /* tiêu đề sáng (mẫu h1 #e6efe2) */
+    --color-ink-700: #c9d6c5;    /* chữ chính */
+    --color-ink-500: #7d8a78;    /* chữ dim */
+    --color-ink-400: #55624f;    /* chữ faint */
+    --color-line: #22301f;
+    --color-line-strong: #2c3d28;
+    --color-bg: #0a0d0a;
+    --color-surface: #0e130e;
+    --color-surface-soft: #111711;
+    /* --- Semantic --- */
+    --ui-bg: #0a0d0a;
+    --ui-surface: #0e130e;
+    --ui-surface-soft: #111711;
+    --ui-line: #22301f;
+    --ui-line-strong: #2c3d28;
+    --ui-text: #c9d6c5;
+    --ui-text-sub: #7d8a78;
+    --ui-accent: #4ade80;
+    --ui-accent-strong: #2dd4bf;
+    --ui-accent-soft: #122013;
+    --ui-accent-warm: #fbbf24;
+    --ui-radius-sm: 2px;
+    --ui-radius-md: 2px;
+    --ui-radius-lg: 2px;
+    --ui-shadow-soft: none;
+    --ui-shadow: none;
+    --font-sans: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    /* --- Trạng thái (polish.css): bản tối của mẫu --- */
+    --status-ok: #4ade80;
+    --status-ok-bg: #0d1f12;
+    --status-ok-line: #14532d;
+    --status-warn: #fbbf24;
+    --status-warn-bg: #1d1807;
+    --status-warn-line: #54461a;
+    --status-err: #f87171;
+    --status-err-bg: #1f0d0d;
+    --status-err-line: #5b1d1d;
+    /* --- Radius polish.css --- */
+    --radius-outer: 2px;
+    --radius-panel: 2px;
+    --radius-card: 2px;
+    --radius-control: 2px;
+    /* --- Token buttons-forms.css --- */
+    --c-teal-deep: #2dd4bf;
+    --c-teal-ink: #0c110c;
+    --c-danger: #f87171;
+    --c-danger-strong: #dc2626;
+    --c-danger-soft: #1f0d0d;
+    --c-green: #4ade80;
+    --c-green-strong: #22c55e;
+    --c-sky: #60a5fa;
+    --c-sky-strong: #3b82f6;
+    --c-orange: #fbbf24;
+    --c-orange-strong: #f59e0b;
+    --c-focus-ring: rgba(74, 222, 128, 0.22);
+    --c-radius-sm: 2px;
+    --c-radius-md: 2px;
+    --c-radius-lg: 2px;
+    /* --- Token dns-chips.css --- */
+    --dns-chip-bg: #0c110c;
+    --dns-chip-bg-checked: #122013;
+    --dns-chip-bg-checked-hover: #1a2b18;
+    --dns-chip-bg-hover: #111711;
+    --dns-chip-border: #2c3d28;
+    --dns-chip-border-hover: #7d8a78;
+    --dns-chip-border-checked: #4ade80;
+    --dns-chip-text: #c9d6c5;
+    --dns-chip-text-checked: #4ade80;
+    --dns-chip-check-bg: #4ade80;
+    --dns-chip-check-mark: #06210f;
+    --dns-chip-box-border: #7d8a78;
+    --dns-chip-focus: #4ade80;
+    --dns-chip-radius: 2px;
+}
+
+/* ==========================================================================
+   1. Nền trang + chữ + scrollbar + selection + link + focus
+   ========================================================================== */
+html, body { overflow-x: clip; }
+body {
+    font-family: var(--font-sans);
+    background: #0a0d0a;
+    background-image: none;
+    color: var(--ui-text);
+}
+.container { background: var(--ui-bg); }
+::selection { background: #1a2b18; color: #e6efe2; }
+a { color: #2dd4bf; }
+a:hover { color: #4ade80; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #22301f; border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: #2c3d28; }
+html { scrollbar-color: #2c3d28 #0a0d0a; }
+:focus-visible {
+    outline: 2px solid #4ade80;
+    outline-offset: 2px;
+}
+.btn:focus-visible,
+.tab-btn:focus-visible,
+.dns-view-btn:focus-visible,
+.ssldecoder-mode-btn:focus-visible,
+.challenge-type-btn:focus-visible,
+.copy-btn-small:focus-visible,
+.history-source-btn:focus-visible,
+.freessl-hamburger-btn:focus-visible,
+.btn-mode:focus-visible,
+.tab-select:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.skip-link:focus-visible {
+    outline: 3px solid #4ade80;
+    outline-offset: 2px;
+}
+.skip-link { background: #4ade80; color: #06210f; }
+code, .code-chip {
+    background: #111711;
+    color: #2dd4bf;
+    border: 1px solid #22301f;
+}
+
+/* ==========================================================================
+   2. Sidebar: nền tối, bỏ blur trắng; brand -> prompt terminal
+   ========================================================================== */
+.tab-nav {
+    background: #0e130e;
+    border-right: 1px solid #22301f;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+}
+.tab-nav::-webkit-scrollbar-thumb { background: #2c3d28; }
+.brand { padding: 2px 8px 12px; }
+.brand-prompt { display: flex; align-items: center; min-width: 0; }
+.term-prompt {
+    color: #4ade80;
+    font-weight: 700;
+    font-size: 0.95rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.term-prompt-dim { color: #7d8a78; font-weight: 400; }
+.term-prompt-teal { color: #2dd4bf; }
+.term-cursor {
+    display: inline-block;
+    width: 8px;
+    height: 15px;
+    background: #4ade80;
+    vertical-align: -2px;
+    animation: dt-blink 1.1s steps(1) infinite;
+}
+@keyframes dt-blink { 50% { opacity: 0; } }
+.brand-rule { display: none; }
+
+/* Nhóm nav kiểu ~/tools/... của mẫu: nhỏ, faint, letter-spacing.
+   Text tiếng Việt giữ nguyên. Đợt 2 (B-02): #55624f chỉ đạt 2.90:1 trên
+   #0e130e nên lên #7d8a78 (5.17:1) — vẫn dim hơn chữ chính nhưng đọc được. */
+.nav-group-header {
+    padding: 14px 12px 4px;
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-transform: none;
+    color: #7d8a78;
+}
+.nav-divider { background: var(--ui-line); }
+
+/* Tab nav: item dim, active green trên #122013 + viền line2 (mẫu). */
+.tab-nav .tab-btn {
+    align-items: center;
+    background: transparent;
+    border: 1px solid transparent;
+    color: #7d8a78;
+    box-shadow: none;
+}
+.tab-nav .tab-btn:hover {
+    background: #111711;
+    border-color: transparent;
+    color: #c9d6c5;
+    box-shadow: none;
+}
+.tab-nav .tab-btn.active,
+.tab-nav .tab-btn[aria-selected="true"] {
+    background: #122013;
+    border-color: #2c3d28;
+    color: #4ade80;
+    box-shadow: inset 3px 0 0 #4ade80;
+}
+.tab-nav .tab-btn .icon { color: #7d8a78; }
+.tab-nav .tab-btn.active .icon { color: #4ade80; }
+/* Tiền tố cây thư mục (CSS-only, không đổi text nút). position: static để
+   thành flex item thật — style.css cũ đặt ::before absolute (vạch 3px) nên
+   phải gỡ, không thì tiền tố đè lên icon và vạch gradient active/hove
+   hiện sau chữ. */
+.tab-nav .tab-btn::before {
+    content: "├──";
+    position: static;
+    transform: none;
+    width: auto;
+    height: auto;
+    background: transparent;
+    color: #55624f;
+    font-size: 0.8rem;
+    flex: 0 0 auto;
+}
+.tab-nav .tab-btn.active::before,
+.tab-nav .tab-btn:hover::before { background: transparent; }
+.tab-nav .tab-btn.active::before { color: #4ade80; }
+#tabbtn-hostcheck::before,
+#tabbtn-mailtest::before,
+#tabbtn-freessl::before { content: "└──"; }
+
+/* Bộ chọn tab mobile */
+.tab-nav .tab-select,
+.tab-select {
+    background: #0e130e;
+    border: 1.5px solid #2c3d28;
+    color: #c9d6c5;
+}
+select option { background: #0e130e; color: #c9d6c5; }
+
+/* ==========================================================================
+   3. Khung nội dung + tiêu đề tab
+   ========================================================================== */
+.tab-content {
+    background: #0e130e;
+    border: 1px solid #2c3d28;
+    box-shadow: none;
+}
+.dns-panel-title,
+.ssl-header h2,
+.sslcheck-header h2,
+.hostcheck-header h2,
+.ssldecoder-header h2,
+.freessl-header h2,
+.dns-header h2 { color: #e6efe2; }
+.dns-panel-subtitle,
+.ssl-header p,
+.sslcheck-header p,
+.hostcheck-header p,
+.ssldecoder-header p,
+.freessl-header p { color: #7d8a78; }
+.field-help { color: #7d8a78; }
+.field-help b { color: #c9d6c5; }
+
+/* ==========================================================================
+   4. Nút: chính = green #4ade80 chữ tối #06210f (mẫu); phụ = ghost tối
+   ========================================================================== */
+.btn {
+    background: transparent;
+    border: 1.5px solid #2c3d28;
+    color: #c9d6c5;
+    box-shadow: none;
+}
+.btn:hover {
+    background: #111711;
+    border-color: #7d8a78;
+    color: #e6efe2;
+}
+.btn-primary {
+    background: #4ade80;
+    border-color: #4ade80;
+    color: #06210f;
+    box-shadow: none;
+}
+.btn-primary:hover {
+    background: #5eead0;
+    border-color: #5eead0;
+    color: #06210f;
+    box-shadow: none;
+}
+.btn-secondary {
+    background: transparent;
+    border: 1.5px solid #2c3d28;
+    color: #c9d6c5;
+    box-shadow: none;
+}
+.btn-secondary:hover {
+    background: #111711;
+    border-color: #7d8a78;
+    color: #e6efe2;
+}
+.btn-danger {
+    background: #f87171;
+    border-color: #f87171;
+    color: #1f0d0d;
+    box-shadow: none;
+}
+.btn-danger:hover { background: #dc2626; border-color: #dc2626; color: #ffffff; }
+.btn-success, .btn-green {
+    background: #4ade80;
+    border-color: #4ade80;
+    color: #06210f;
+    box-shadow: none;
+}
+.btn-success:hover, .btn-green:hover {
+    background: #5eead0;
+    border-color: #5eead0;
+    color: #06210f;
+}
+.btn-info {
+    background: #60a5fa;
+    border-color: #60a5fa;
+    color: #0a192f;
+    box-shadow: none;
+}
+.btn-info:hover { background: #93c5fd; border-color: #93c5fd; color: #0a192f; }
+.btn-orange {
+    background: #fbbf24;
+    border-color: #fbbf24;
+    color: #1d1807;
+    box-shadow: none;
+}
+.btn-orange:hover { background: #fcd34d; border-color: #fcd34d; color: #1d1807; }
+.btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: #4ade80;
+    box-shadow: none;
+}
+.btn-ghost:hover { background: #122013; border-color: transparent; color: #4ade80; }
+/* Nút "Danh sách SSL đã cấp": GIỮ nền ink đặc (quyết định đã chốt đợt gọn). */
+.freessl-hamburger-btn {
+    background: #0f172a;
+    border-color: #334155;
+    color: #f8fafc;
+}
+.freessl-hamburger-btn:hover { background: #1e293b; border-color: #334155; color: #f8fafc; }
+.btn-mode {
+    background: #0c110c;
+    border: 1.5px solid #2c3d28;
+    color: #c9d6c5;
+}
+.btn-mode:hover { background: #111711; border-color: #7d8a78; color: #c9d6c5; }
+.btn-mode.active {
+    background: #122013;
+    border-color: #4ade80;
+    color: #4ade80;
+}
+
+/* ==========================================================================
+   5. Form controls: nền #0a0f0a, viền line2, focus viền green (mẫu)
+   ========================================================================== */
+input[type="text"], input[type="search"], input[type="email"], input[type="url"],
+input[type="password"], input[type="number"], input[type="tel"],
+select, textarea,
+.dns-input, .search-input, .freessl-input, .bulk-input,
+.ssl-paste-input, .ssl-quick-search {
+    background: #0a0f0a;
+    border: 1.5px solid #2c3d28;
+    color: #e6efe2;
+}
+input::placeholder, textarea::placeholder,
+.dns-input::placeholder, .search-input::placeholder,
+.freessl-input::placeholder, .bulk-input::placeholder { color: #55624f; }
+input:hover, select:hover, textarea:hover,
+.dns-input:hover, .search-input:hover, .freessl-input:hover, .bulk-input:hover {
+    border-color: #7d8a78;
+}
+input:focus, select:focus, textarea:focus,
+.dns-input:focus, .search-input:focus, .freessl-input:focus, .bulk-input:focus {
+    outline: none;
+    border-color: #4ade80;
+    box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.18);
+}
+input:disabled, select:disabled, textarea:disabled,
+.dns-input:disabled, .search-input:disabled {
+    background: #111711;
+    color: #55624f;
+}
+input[type="checkbox"], input[type="radio"] { accent-color: #4ade80; }
+.challenge-field label, .cert-label, .field-label { color: #7d8a78; }
+.required-star { color: #f87171; }
+.ssl-paste-input:focus, .result-box textarea:focus,
+.freessl-cert-box textarea:focus, .decoder-col textarea:focus {
+    border-color: #4ade80;
+    box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.15);
+    background: #0a0f0a;
+}
+.ssl-quick-search:focus {
+    border-color: #4ade80;
+    box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.15);
+}
+
+/* ==========================================================================
+   6. Chip DNS: chưa chọn dim trên #0c110c, đã chọn #122013 + viền green
+      (mẫu); giữ ô checkbox vuông của app làm dấu ✓ (xem đầu file).
+   ========================================================================== */
+#recordTypes label {
+    border-width: 1px;
+    box-shadow: none;
+}
+#recordTypes label:hover {
+    border-color: #7d8a78;
+    background: #111711;
+    color: #e6efe2;
+}
+#recordTypes label.checked,
+#recordTypes label:has(input:checked) {
+    background: #122013;
+    border-color: #4ade80;
+    color: #4ade80;
+    box-shadow: none;
+}
+#recordTypes label.checked:hover,
+#recordTypes label:has(input:checked):hover {
+    background: #1a2b18;
+    border-color: #4ade80;
+    color: #4ade80;
+}
+#recordTypes label.checked span::before,
+#recordTypes label:has(input:checked) span::before {
+    content: "\2713";
+    background: #4ade80;
+    border-color: #4ade80;
+    color: #06210f;
+}
+#recordTypes label:focus-within {
+    outline: 3px solid #4ade80;
+    outline-offset: 2px;
+}
+#recordTypes .dns-chips-caption { color: #7d8a78; }
+#dnsRecordCountChip {
+    background: #122013;
+    border: 1px solid #4ade80;
+    color: #4ade80;
+}
+.record-types label { color: #c9d6c5; }
+
+/* ==========================================================================
+   7. Điều khiển phụ: segmented / mode / challenge / copy
+   ========================================================================== */
+.dns-view-switch {
+    background: #0c110c;
+    border: 1px solid #22301f;
+    box-shadow: none;
+}
+.dns-view-btn { color: #7d8a78; background: transparent; }
+.dns-view-btn:hover { color: #c9d6c5; background: transparent; }
+.dns-view-btn.active {
+    background: #1a2b18;
+    color: #4ade80;
+    box-shadow: none;
+}
+.ssldecoder-mode-btn, .history-source-btn {
+    background: #0c110c;
+    border: 1.5px solid #2c3d28;
+    color: #c9d6c5;
+}
+.ssldecoder-mode-btn:hover, .history-source-btn:hover {
+    border-color: #4ade80;
+    color: #4ade80;
+    background: #111711;
+}
+.ssldecoder-mode-btn.active, .history-source-btn.active {
+    background: #122013;
+    border-color: #4ade80;
+    color: #4ade80;
+}
+.history-source-btn.is-error {
+    border-color: #5b1d1d;
+    color: #f87171;
+    background: #1f0d0d;
+}
+.history-source-btn.is-error.active {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+.challenge-type-btn {
+    background: #0c110c;
+    border: 1.5px solid #2c3d28;
+    color: #c9d6c5;
+}
+.challenge-type-btn:hover { border-color: #4ade80; color: #4ade80; }
+.challenge-type-btn.selected {
+    border: 2px solid #4ade80;
+    background: #122013;
+    color: #4ade80;
+}
+.provider-caption { color: #7d8a78; }
+.copy-btn-small {
+    background: #0c110c;
+    border: 1px solid #2c3d28;
+    color: #7d8a78;
+}
+.copy-btn-small:hover {
+    background: #122013;
+    border-color: #4ade80;
+    color: #4ade80;
+}
+
+/* ==========================================================================
+   8. Panel / card: nền sáng cứng -> panel tối (radius 2px, không shadow)
+   ========================================================================== */
+/* Nền mềm #111711 */
+.dns-results, .summary-card, .dns-stats-card, .bulk-table-head,
+.history-type-head, .challenge-info-header, .history-record-src,
+.history-meta-chip, .history-empty, .ssl-quick-empty, .chain-empty,
+.dns-resolver-card, .ssl-quick-close, .dns-section-chip, .freessl-steps,
+.ssldecoder-switch {
+    background: #111711;
+}
+.history-empty, .ssl-quick-empty, .chain-empty { color: #7d8a78; border-color: #2c3d28; }
+.challenge-info-header, .history-record-src, .history-meta-chip { color: #7d8a78; }
+.ssl-quick-close { color: #c9d6c5; }
+.dns-section-chip { color: #7d8a78; }
+/* Nền card #0e130e */
+.history-summary-card, .history-record-item, .email-auth-check-card,
+.record-header, .record-body, .bulk-table-row, .dns-record-card,
+.ssl-choice-card, .ssl-quick-modal, .ssl-quick-head, .ssl-quick-item,
+.ssl-info-card, .host-info-card, .decode-info-item,
+.freessl-storage-empty, .freessl-storage-item,
+.freessl-storage-sidebar, .freessl-storage-sidebar-header,
+.dnssec-row, .email-auth-system {
+    background: #0e130e;
+}
+.ssl-quick-modal { border-color: #2c3d28; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); }
+.ssl-choice-card:hover { border-color: #4ade80; }
+.freessl-storage-sidebar { box-shadow: -12px 0 32px rgba(0, 0, 0, 0.5); }
+/* Viền cứng màu sáng -> line (trừ .freessl-cert-box giữ viền green) */
+.history-timeline-bucket, .history-type-card, .history-record-item,
+.certificate-chain-item, .email-auth-check-card, .email-auth-summary-main,
+.email-auth-summary-mx, .dns-record-card, .dnssec-card, .bulk-table-row,
+.bulk-table-head, .ssl-quick-item, .ssl-quick-close, .ssl-quick-modal,
+.decode-info-item, .freessl-storage-item, .challenge-info-box,
+.challenge-value, .freessl-steps, .freessl-step,
+.ssldecoder-mode-btn, .ssldecoder-switch, .freessl-storage-sidebar,
+.dns-resolver-card, .dnssec-row, .record-body, .record-header,
+.history-source-btn, .copy-btn-small, .dns-view-switch,
+.ssl-choice-card, .ssl-mode-card, .upload-area,
+.decoder-col textarea, .result-box textarea, .ssl-paste-input,
+.freessl-log-box, .freessl-storage-empty, .history-empty,
+.history-source-error, .ssl-quick-empty, .ssl-quick-error,
+.email-auth-system, .match-result, .dns-card, .search-box, .result-box,
+.decoder-section, .freessl-card, .history-type-head,
+.history-bucket-head, .record-col-header, .server-row {
+    border-color: #22301f;
+}
+/* Bỏ shadow sáng trên card */
+.dns-card, .dns-record-card, .bulk-table-row, .ssl-mode-card,
+.dnssec-card, .ssl-info-card, .host-info-card, .ssl-status-badge {
+    box-shadow: none;
+}
+/* Radius 2px cho các khối (trừ vòng tròn spinner / step-num / dot) */
+.search-box, .result-box, .decoder-section, .freessl-card, .dns-card,
+.dnssec-card, .ssl-mode-card, .email-auth-summary-main, .email-auth-summary-mx,
+.dns-results, .summary-card, .history-timeline-bucket, .history-type-card,
+.history-record-item, .certificate-chain-item, .email-auth-check-card,
+.email-auth-system, .bulk-table-head, .bulk-table-row, .dns-record-card,
+.dns-resolver-card, .ssl-choice-card, .ssl-quick-modal, .ssl-quick-item,
+.ssl-quick-close, .ssl-quick-search, .decode-info-item, .freessl-steps,
+.freessl-log-box, .freessl-cert-box, .freessl-storage-item,
+.freessl-storage-empty, .challenge-info-box, .challenge-value,
+.ssl-info-card, .host-info-card, .dnssec-row, .history-empty,
+.history-source-error, .ssl-quick-empty, .ssl-quick-error,
+.match-result, .upload-area, .record-header, .record-body,
+.dns-view-switch, .message-error, .message-success, .message-info,
+.freessl-log-row, .check-result-row,
+.freessl-cert-box textarea, .result-box textarea, .decoder-col textarea,
+.tab-select, .btn, .btn-primary, .btn-secondary, .btn-danger,
+.btn-success, .btn-green, .btn-info, .btn-orange, .btn-ghost,
+.freessl-hamburger-btn, .btn-mode, .btn-compact, .copy-btn-small,
+.dns-view-btn, .ssldecoder-mode-btn, .history-source-btn,
+.challenge-type-btn, .tab-nav .tab-btn, .brand-mark {
+    border-radius: 2px;
+}
+/* Bulk: chữ trong ô kết quả (#0f172a trên nền tối gần như tàng hình). */
+.bulk-cell { color: #c9d6c5; }
+.bulk-table-head { color: #7d8a78; }
+.bulk-error-note { color: #f87171; }
+/* Bulk: bỏ nền trắng xen kẽ còn sót ở density.css, giữ hairline + hover */
+.bulk-table-row:nth-child(even) { background: #0e130e; }
+.bulk-table-row:hover { background: #111711; }
+
+/* ==========================================================================
+   9. Trạng thái / pill / badge: chữ + viền + nền tint tối (mẫu)
+   ========================================================================== */
+.rate.full, .dns-rate.full { background: #0d1f12; color: #4ade80; }
+.rate.partial, .dns-rate.partial { background: #1d1807; color: #fbbf24; }
+.rate.none, .dns-rate.none { background: #1f0d0d; color: #f87171; }
+.record-value, .dns-record-value { background: #0d1f12; color: #4ade80; }
+.no-record, .dns-empty-value { background: #1f0d0d; color: #f87171; }
+.bulk-ssl-badge.ok { background: #0d1f12; color: #4ade80; }
+.bulk-ssl-badge.warning { background: #1d1807; color: #fbbf24; }
+.bulk-ssl-badge.error { background: #1f0d0d; color: #f87171; }
+.ssl-status-badge.valid { background: #0d1f12; color: #4ade80; }
+.ssl-status-badge.invalid { background: #1f0d0d; color: #f87171; }
+.rate, .dns-rate, .record-value, .no-record, .dns-record-value,
+.dns-empty-value, .bulk-ssl-badge, .ssl-status-badge,
+.history-record-pill, .history-record-src, .history-meta-chip,
+.dns-badge, .bulk-domain-pill, .san-item, .provider-badge,
+.ssl-detect-chip, .dns-section-chip, .staging-badge, .location-badge,
+.freessl-storage-badge, .dns-resolver-status, .code-chip,
+.ssl-quick-item-go {
+    border-radius: 2px;
+}
+.dns-badge, .bulk-domain-pill, .san-item, .provider-badge,
+.ssl-quick-item-go { border-color: #2c3d28; }
+.ssl-detect-chip { background: #111711; color: #7d8a78; }
+.ssl-detect-chip.muted { background: #111711; color: #7d8a78; }
+.staging-badge, .location-badge { background: #1d1807; color: #fbbf24; }
+.freessl-storage-badge { background: #111711; color: #7d8a78; }
+.history-record-pill {
+    background: #111711;
+    color: #c9d6c5;
+    border: 1px solid #2c3d28;
+}
+.history-type-filter.is-filtering {
+    background: #122013;
+    color: #4ade80;
+    outline: 2px solid #4ade80;
+}
+.server-name { color: #e6efe2; }
+.server-ip { color: #7d8a78; }
+.server-row { border-bottom-color: #22301f; }
+.record-col-header { background: #111711; color: #7d8a78; border-bottom-color: #2c3d28; }
+.record-header .type { color: #2dd4bf; }
+.dns-resolver-card.success { background: #0d1f12; border-color: #14532d; }
+.dns-resolver-card.error { background: #1f0d0d; border-color: #5b1d1d; }
+.dnssec-state.enabled { background: #0d1f12; border-color: #14532d; color: #4ade80; }
+.dnssec-state.disabled { background: #1f0d0d; border-color: #5b1d1d; color: #f87171; }
+.email-auth-check-card.is-found { background: #0d1f12; border-color: #14532d; }
+.email-auth-check-card.is-missing { background: #1f0d0d; border-color: #5b1d1d; }
+.email-auth-system.is-complete { background: #0d1f12; border-color: #14532d; }
+.history-record-item.is-live { background: #0d1f12; border-color: #14532d; }
+.check-result-row.pending { background: #111711; color: #7d8a78; }
+.match-result.pending {
+    background: #111711;
+    color: #7d8a78;
+    border-color: #2c3d28;
+}
+.history-source-error, .ssl-quick-error {
+    background: #1f0d0d;
+    color: #f87171;
+    border-color: #5b1d1d;
+}
+.cert-date-label { color: #7d8a78; }
+.cert-date-value { color: #e6efe2; }
+.message-error { background: #1f0d0d; border-left: 4px solid #f87171; color: #f87171; }
+.message-success { background: #0d1f12; border-left: 4px solid #4ade80; color: #4ade80; }
+.message-info { background: #0d1a2b; border-left: 4px solid #60a5fa; color: #93c5fd; }
+.challenge-value { background: #0a0f0a; color: #c9d6c5; }
+.challenge-info-header { background: #111711; color: #7d8a78; }
+
+/* ==========================================================================
+   10. Free SSL: step bar + terminal theo mẫu
+   ========================================================================== */
+.freessl-steps { background: #111711; border-color: #22301f; }
+.freessl-step { color: #7d8a78; border-right-color: #22301f; }
+.freessl-step .step-num { background: #22301f; color: #7d8a78; }
+.freessl-step.active { background: #122013; color: #4ade80; }
+.freessl-step.active .step-num { background: #4ade80; color: #06210f; }
+.freessl-step.done { background: transparent; color: #4ade80; opacity: 1; }
+.freessl-step.done .step-num { background: #14532d; color: #4ade80; }
+.freessl-terminal-container {
+    background: #070a07;
+    border-color: #22301f;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+.freessl-terminal-header { background: #0e130e; border-bottom-color: #22301f; }
+.terminal-title { color: #7d8a78; }
+.terminal-btn {
+    background: #111711;
+    color: #c9d6c5;
+    border: 1px solid #22301f;
+}
+.terminal-btn:hover { background: #22301f; color: #e6efe2; }
+.freessl-terminal-body { background: #070a07; color: #c9d6c5; }
+.freessl-log-box { background: #070a07; border-color: #22301f; }
+.freessl-log-row.success { background: #0d1f12; color: #4ade80; border-color: #14532d; }
+.freessl-log-row.error { background: #1f0d0d; color: #f87171; border-color: #5b1d1d; }
+.freessl-log-row.loading { background: #1d1807; color: #fbbf24; border-color: #54461a; }
+.freessl-log-row.info { background: #0d1a2b; color: #60a5fa; border-color: #1e3a5f; }
+.freessl-cert-box { background: #0d1f12; border-color: #14532d; }
+.freessl-cert-box h4 { color: #4ade80; }
+.freessl-loading p { color: #7d8a78; }
+.spinner, .freessl-loading .spinner {
+    border-color: #22301f;
+    border-top-color: #4ade80;
+}
+
+/* History summary + SSL choice + decoder labels: chữ tối cứng còn sót
+   (quét tương phản toàn 11 tab phát hiện: #0f172a/#1e293b/#475569). */
+.history-summary-value { color: #e6efe2; }
+.history-summary-value.success { color: #4ade80; }
+.history-summary-value.warning { color: #fbbf24; }
+.history-summary-value.error { color: #f87171; }
+.ssl-choice-title { color: #e6efe2; }
+.ssl-choice-copy { color: #7d8a78; }
+.decoder-col label { color: #7d8a78; }
+.decoder-col textarea:focus { border-color: #4ade80; }
+
+/* ==========================================================================
+   11. Mail Test (mailtest.css dùng nhiều màu cứng nền sáng)
+   ========================================================================== */
+.mailtest-panel {
+    background: #0e130e;
+    border: 1px solid #22301f;
+    box-shadow: none;
+}
+.mailtest-panel.alt { background: #111711; border-color: #22301f; }
+.mailtest-panel .dns-panel-title { color: #e6efe2; }
+.mailtest-panel .dns-panel-subtitle { color: #7d8a78; }
+.mailtest-section-title { color: #7d8a78; border-bottom-color: #22301f; }
+.mailtest-hint { color: #7d8a78; }
+.mailtest-protocol {
+    background: #0e130e;
+    border: 1px solid #22301f;
+    box-shadow: none;
+}
+.mailtest-protocol.is-enabled {
+    background: #0d1a2b;
+    border-color: #1e3a5f;
+    box-shadow: none;
+}
+.mailtest-check { color: #c9d6c5; }
+.mailtest-badge {
+    color: #60a5fa;
+    background: #0d1a2b;
+    border: 1px solid #1e3a5f;
+}
+.mailtest-protocol-fields .field-label { color: #7d8a78; }
+.mailtest-smtp-options { border-top-color: #2c3d28; }
+.mailtest-to-row .dns-input.is-disabled { background: #111711; }
+.mailtest-send-toggle { color: #7d8a78; }
+.mailtest-actions .btn { border-radius: 2px; }
+.mailtest-empty-state {
+    color: #7d8a78;
+    background: #111711;
+    border: 1px dashed #2c3d28;
+}
+.mailtest-empty-state svg { color: #55624f; }
+.mailtest-loading { color: #7d8a78; }
+.mailtest-summary-card {
+    background: #0e130e;
+    border: 1px solid #22301f;
+}
+.mailtest-summary-card.is-ok { background: #0d1f12; border-color: #14532d; }
+.mailtest-summary-card.is-warn { background: #1d1807; border-color: #54461a; }
+.mailtest-summary-card.is-fail { background: #1f0d0d; border-color: #5b1d1d; }
+.mailtest-summary-title { color: #7d8a78; }
+.mailtest-summary-score { color: #e6efe2; }
+.mailtest-summary-sub { color: #7d8a78; }
+.mailtest-result-card {
+    background: #0e130e;
+    border: 1px solid #22301f;
+}
+.mailtest-result-card.is-ok { background: #0d1f12; border-color: #14532d; }
+.mailtest-result-card.is-fail { background: #1f0d0d; border-color: #5b1d1d; }
+.mailtest-proto { color: #e6efe2; }
+.mailtest-endpoint { color: #7d8a78; }
+.mailtest-status.ok { color: #4ade80; background: #0d1f12; }
+.mailtest-status.fail { color: #f87171; background: #1f0d0d; }
+.mailtest-result-meta { color: #7d8a78; }
+.mailtest-result-message { color: #c9d6c5; }
+.mailtest-result-details { border-top-color: #22301f; }
+.mailtest-detail-row span { color: #7d8a78; }
+.mailtest-detail-row code { color: #c9d6c5; background: transparent; border: none; }
+.mailtest-log { border-top-color: #22301f; }
+.mailtest-log summary { color: #7d8a78; }
+.mailtest-log-count {
+    color: #60a5fa;
+    background: #0d1a2b;
+    border: 1px solid #1e3a5f;
+}
+.mailtest-log-has-fail { color: #f87171; background: #1f0d0d; }
+.mailtest-log-item { background: #111711; border-color: transparent; }
+.mailtest-log-item.is-ok { background: #0d1f12; border-color: #14532d; }
+.mailtest-log-item.is-fail { background: #1f0d0d; border-color: #5b1d1d; }
+.mailtest-log-item.is-warn { background: #1d1807; border-color: #54461a; }
+.mailtest-log-icon { color: #7d8a78; background: #22301f; }
+.mailtest-log-item.is-ok .mailtest-log-icon { color: #4ade80; background: #14532d; }
+.mailtest-log-item.is-fail .mailtest-log-icon { color: #f87171; background: #5b1d1d; }
+.mailtest-log-item.is-warn .mailtest-log-icon { color: #fbbf24; background: #54461a; }
+.mailtest-log-step { color: #c9d6c5; }
+.mailtest-log-ms { color: #55624f; }
+.mailtest-log-text { color: #c9d6c5; }
+.mailtest-log-item.is-fail .mailtest-log-text { color: #f87171; }
+.mailtest-log-item.is-fail .mailtest-log-step { color: #f87171; }
+.mailtest-error-state {
+    color: #f87171;
+    background: #1f0d0d;
+    border: 1px solid #5b1d1d;
+}
+.mailtest-eye { border-radius: 2px; }
+
+/* ==========================================================================
+   12. Inline style do main.js / template sinh ra (không sửa main.js):
+       chỉ những chỗ này dùng !important + attribute selector, vì inline
+       style thắng mọi rule thường. Màu đích = tint tối tương ứng.
+   ========================================================================== */
+/* Hộp thoại token API (#apiTokenDialog, main.js) */
+#apiTokenDialog {
+    background: #0e130e !important;
+    border-color: #2c3d28 !important;
+    color: #c9d6c5;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5) !important;
+}
+#apiTokenDialog [style*="#475569"] { color: #7d8a78 !important; }
+#apiTokenDialogInput {
+    background: #0a0f0a !important;
+    border-color: #2c3d28 !important;
+    color: #e6efe2 !important;
+}
+/* Terminal Free SSL: header h3 + body có inline style trong template */
+#freesslLogCard h3 { color: #e6efe2 !important; }
+#freesslTerminalBody {
+    background: #070a07 !important;
+    border-color: #22301f !important;
+    color: #c9d6c5 !important;
+}
+/* Đợt 2: #55624f chỉ đạt ~2.5:1 trên nền terminal #070a07 (tối hơn cả
+   màu gốc #64748b) nên lên #7d8a78 (5.47:1). Thắng inline style
+   #64748b trong template + main.js:3256 nhờ !important. */
+.empty-terminal-hint { color: #7d8a78 !important; }
+/* Port-check SSL (main.js): card + chữ xám nhạt + pill trạng thái */
+#sslPortCheckResults article[style*="#f0fdf4"] {
+    background: #0d1f12 !important;
+    border-color: #14532d !important;
+}
+#sslPortCheckResults article[style*="#fef2f2"] {
+    background: #1f0d0d !important;
+    border-color: #5b1d1d !important;
+}
+#sslPortCheckResults [style*="color:#475569"] { color: #c9d6c5 !important; }
+#sslPortCheckResults [style*="color:#334155"] { color: #c9d6c5 !important; }
+#sslPortCheckResults [style*="color:#64748b"] { color: #7d8a78 !important; }
+#sslPortCheckResults [style*="color:#b45309"] { color: #fbbf24 !important; }
+#sslPortCheckResults [style*="color:#b91c1c"] { color: #f87171 !important; }
+#sslPortCheckResults [style*="#dcfce7"] {
+    background: #0d1f12 !important;
+    color: #4ade80 !important;
+}
+#sslPortCheckResults [style*="#fee2e2"] {
+    background: #1f0d0d !important;
+    color: #f87171 !important;
+}
+/* S3 (01/12/2026): thẻ port ở zoom 80% ngắt nhãn "Không phản hồi" thành 2 dòng.
+   Pill là span inline-style do sslportcheck.js sinh ra (không set white-space)
+   nên rule thường đủ thắng; grid minmax(180px) cũng là inline style nên cần
+   !important để nới lên 200px cho "Port NNNN" + pill vừa 1 dòng.
+   Bổ sung sau khi kiểm bằng mắt với font thật Be Vietnam Pro (cài local vì
+   Vivaldi trên máy ảo không tải được Google Fonts): ở zoom 100% thẻ chỉ rộng
+   192px nội dung, "Port 443" 16px (74px) + gap 8px + pill 110px = 192px vừa
+   khít nên "Port" vẫn ngắt làm 2 dòng — thu "Port NNNN" xuống 0.85rem +
+   nowrap và pill còn padding 6px (cần !important để thắng inline style)
+   thì 4 số port cũng vừa 1 dòng (74+8+106=188px ≤ 192px). */
+#sslPortCheckResults > div {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important;
+}
+#sslPortCheckResults article span {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 2px 6px !important;
+}
+#sslPortCheckResults article strong {
+    white-space: nowrap;
+    font-size: 0.85rem;
+}
+/* S6 (01/12/2026): ô WHOIS Status (tab DNS) bị ngắt giữa từ do .dns-record-value
+   dùng word-break: break-all (style.css:1343). Chỉ sửa ô Status — card đầu tiên
+   trong #whoisPanel: ngắt ở khoảng trắng/dấu phẩy, chỉ bẻ từ dài khi tràn hẳn. */
+#whoisPanel .dns-resolver-card:first-child .dns-record-value {
+    word-break: normal;
+    overflow-wrap: anywhere;
+}
+/* Hộp ghi chú WHOIS trong kết quả DNS (main.js: nền kem #fffbeb) */
+div[style*="#fffbeb"] {
+    background: #1d1807 !important;
+    color: #fbbf24 !important;
+    border-color: #54461a !important;
+}
+/* Kết quả SSL Bundle thêm (#additionalResults, main.js) */
+#additionalResults .result-box[style*="#fef3c7"] { background: #1d1807 !important; }
+#additionalResults .result-box[style*="#dcfce7"] { background: #0d1f12 !important; }
+#additionalResults p[style*="#64748b"] { color: #7d8a78 !important; }
+/* Badge trạng thái trong danh sách SSL đã lưu (main.js statusMap) */
+.freessl-storage-item [style*="#dcfce7"] {
+    background: #0d1f12 !important;
+    color: #4ade80 !important;
+}
+.freessl-storage-item [style*="#dbeafe"],
+.freessl-storage-item [style*="#e0f2fe"] {
+    background: #0d1a2b !important;
+    color: #60a5fa !important;
+}
+.freessl-storage-item [style*="#fef3c7"],
+.freessl-storage-item [style*="#ffedd5"] {
+    background: #1d1807 !important;
+    color: #fbbf24 !important;
+}
+.freessl-storage-item [style*="#e2e8f0"] {
+    background: #111711 !important;
+    color: #7d8a78 !important;
+}
+
+/* ==========================================================================
+   13. Mobile + giảm chuyển động (chỉ radius, không đụng size đã duyệt)
+   ========================================================================== */
+@media (max-width: 768px) {
+    .tab-content { border-radius: 2px; }
+    .tab-nav { background: #0e130e; border-bottom: 1px solid #22301f; }
+}
+@media (max-width: 480px) {
+    .tab-content { border-radius: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .term-cursor { animation: none; }
+}
+
+/* ==========================================================================
+   14. Vá tương phản 01/12/2026 — chữ sáng trên nền sáng (user báo kèm ảnh
+       tab SSL Bundle; kiểm chứng live bằng computed style + ảnh chụp thật
+       trên Vivaldi ở 1280px / zoom 90% trước khi sửa).
+       NGUYÊN NHÂN GỐC (chung cho hầu hết các chỗ): dark-terminal.css chỉ
+       override form control bằng selector TRẦN (textarea / input..., đặc
+       hiệu 0,0,1, mục 5) hoặc KHÔNG có rule nào, trong khi style.css /
+       polish.css đặt nền sáng bằng selector CÓ CLASS (0,1,0 trở lên):
+       - style.css:3069 `.result-box textarea, .decoder-col textarea,
+         .freessl-cert-box textarea, ... { background: rgba(248,250,252,
+         .95) }` (0,1,1, đứng SAU rule #fff ở dòng 1656/1808 nên thắng
+         trong chính style.css) -> textarea nền gần-trắng, chữ #e6efe2
+         của theme (tỉ lệ tương phản 1.13:1, tàng hình).
+       - polish.css:417 `.upload-area { background: #ffffff }` (0,1,0);
+         theme không có rule nền nào cho .upload-area.
+       - style.css:1672 `.ssl-quick-float .btn { background: #ffffff }`
+         (0,2,0) thắng `.btn-secondary` (0,1,0) của theme.
+       - style.css:3081 nhóm `:focus { background: #fff }` (0,2,0);
+         rule :focus của theme (mục 5) chỉ đổi viền/shadow, không đổi nền
+         -> ô input TRẮNG XÓA ngay khi focus (đo live: #domainInput).
+       - style.css:1681 `.ssl-quick-title { color: #1e293b }`,
+         :2198 `.freessl-storage-domain { color: #0f172a }`,
+         :1291 `.dns-resolver-name { color: #0f172a }` — chữ tối cứng
+         trên card/modal/sidebar mà theme đã đổi sang nền tối.
+       - main.js:3602 `.freessl-storage-group-title` inline
+         `color:#334155`; main.js:104 `#inlineCopyBox` inline
+         `background:#f8fafc` — inline style chỉ thua !important.
+       Triệu chứng "hover mới đọc được": hover/focus của theme (hoặc token
+       var(--ui-accent-soft) đã đổi sang tối) thắng, còn trạng thái thường
+       thì thua — đúng như user mô tả.
+       Cách vá: selector CÙNG đặc hiệu với rule gốc (file load sau cùng
+       nên thắng khi hòa), !important CHỈ cho 2 chỗ inline style.
+   ========================================================================== */
+/* 14a. Textarea nền sáng: .result-box (SSL Bundle), .decoder-col
+   (SSL Decoder), .freessl-cert-box (SSL Miễn Phí) — cả thường/hover. */
+.result-box textarea,
+.decoder-col textarea,
+.freessl-cert-box textarea {
+    background: #0a0f0a;
+    color: #e6efe2;
+    border-color: #2c3d28;
+}
+.result-box textarea:hover,
+.decoder-col textarea:hover,
+.freessl-cert-box textarea:hover {
+    background: #0a0f0a;
+}
+/* 14b. Dropzone Upload ZIP / Scan Folder + chữ "hoặc" (.text-muted). */
+.upload-area {
+    background: #0e130e;
+    color: #c9d6c5;
+}
+.upload-area:hover,
+.upload-area.dragover {
+    background: #122013;
+}
+.text-muted { color: #7d8a78; }
+/* 14c. Nút nổi "Hiển thị SSL" (.ssl-quick-float .btn, style.css:1672). */
+.ssl-quick-float .btn {
+    background: #0e130e;
+    border-color: #2c3d28;
+    color: #c9d6c5;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+.ssl-quick-float .btn:hover {
+    background: #122013;
+    border-color: #4ade80;
+    color: #e6efe2;
+}
+/* 14d. Focus trắng xóa: .dns-input/.search-input/.freessl-input
+   (style.css:3081 đặt background:#fff khi :focus). */
+.dns-input:focus,
+.search-input:focus,
+.freessl-input:focus,
+.bulk-input:focus {
+    background: #0a0f0a;
+}
+/* 14e. Card resolver trong kết quả DNS (tên/IP/pill trạng thái). */
+.dns-resolver-name { color: #e6efe2; }
+.dns-resolver-ip { color: #7d8a78; }
+.dns-resolver-status.success { background: #0d1f12; color: #4ade80; }
+.dns-resolver-status.error { background: #1f0d0d; color: #f87171; }
+/* 14f. Modal "Chọn SSL" (title/subtitle/item/close-hover). */
+.ssl-quick-title { color: #e6efe2; }
+.ssl-quick-subtitle { color: #7d8a78; }
+.ssl-quick-item { color: #c9d6c5; }
+.ssl-quick-item-name { color: #e6efe2; }
+.ssl-quick-item-meta { color: #7d8a78; }
+.ssl-quick-close:hover { background: #22301f; color: #e6efe2; }
+/* 14g. Sidebar "Danh sách SSL đã lưu" (Free SSL). */
+.freessl-storage-domain { color: #e6efe2; }
+.freessl-storage-group-title { color: #7d8a78 !important; } /* inline main.js:3602 */
+.freessl-storage-empty { color: #7d8a78; }
+/* 14h. Kết quả so khớp Decoder + chip còn nền sáng (đọc được nhưng là
+   đảo trắng, cùng họ lỗi): match / no-match, chip muted, badge decode. */
+.match-result.match { background: #0d1f12; color: #4ade80; border-color: #14532d; }
+.match-result.no-match { background: #1f0d0d; color: #f87171; border-color: #5b1d1d; }
+.ssl-detect-chip.muted { background: #111711; border-color: #2c3d28; color: #7d8a78; }
+.decoder-section h3 .badge-decode { background: #0d1a2b; color: #60a5fa; }
+/* 14i. Chữ giúp đỡ #64748b trên nền tối chỉ đạt ~3.9:1 -> lên #7d8a78. */
+.ssl-mode-card p,
+.ssl-paste-help { color: #7d8a78; }
+/* 14j. Hộp copy log inline do main.js sinh (main.js:104, inline style). */
+#inlineCopyBox {
+    background: #0a0f0a !important;
+    color: #e6efe2 !important;
+    border-color: #2c3d28 !important;
+}
+
+/* ==========================================================================
+   15. Vá tương phản đợt 2 — 01/12/2026 (theo 3 báo cáo chẩn đoán
+       nhom-A / nhom-B / nhom-C). Nguyên nhân chung: các giá trị kết quả
+       động do JS render giữ màu chữ tối của theme sáng (#1e293b, #0f172a,
+       #475569, #64748b, #dc2626, #b91c1c, #15803d) trong khi theme đã đổi
+       nền sang tối — chỉ lộ khi tab CÓ dữ liệu thật nên đợt 1 quét trạng
+       thái trống đã báo "0 lỗi" sai. Cách vá: override trong file này
+       (load sau cùng); !important CHỈ cho inline style do main.js sinh.
+       Màu đích đã tính sẵn (WCAG trên nền hiệu dụng): #e6efe2 ~15.9:1,
+       #c9d6c5 ~12.4:1, #7d8a78 ~5.2:1, #f87171 ~6.8:1, #4ade80 ~10.8:1.
+   ========================================================================== */
+/* 15a. SSL Decoder + CSR Decoder: .decode-info-item .value (style.css:1821
+   #1e293b trên #0e130e = 1.28:1). Một rule hết cả 11 trường cert + 7
+   trường CSR (chung class). success/warning/error đã đạt nên giữ. */
+.decode-info-item .value { color: #e6efe2; }
+/* 15b. Host Check (B-01/B-05): .host-info-card .card-value (style.css:1752
+   #1e293b = 1.28:1); .card-sub + .card-title #64748b = 3.95:1. */
+.host-info-card .card-value { color: #e6efe2; }
+.host-info-card .card-value.error { color: #f87171; }
+.host-info-card .card-sub { color: #7d8a78; }
+.host-info-card .card-title { color: #7d8a78; }
+/* 15c. SSL Check (C13–C21): Issuer/Subject/Redirect/Serial/Version dùng
+   chung .ssl-info-card .card-value (#1e293b = 1.28:1); .card-sub #64748b.
+   Chain: tiêu đề <strong> #0f172a trên #111711 = 1.02:1, giá trị
+   #1e293b = 1.24:1. Leaf đang nền sáng #f0fdfa lạc lõng -> về nền tối
+   đồng bộ (#0d1f12 giữ phân biệt với Chain 1/2 nhờ viền + tint xanh). */
+.ssl-info-card .card-value { color: #e6efe2; }
+.ssl-info-card .card-sub { color: #7d8a78; }
+.ssl-info-card .card-title { color: #7d8a78; }
+.certificate-chain-item { background: #0e130e; }
+.certificate-chain-item.is-leaf {
+    background: #0d1f12;
+    border-color: #14532d;
+}
+.certificate-chain-head { color: #e6efe2; }
+.certificate-chain-head strong { color: #e6efe2; }
+.certificate-chain-grid b { color: #7d8a78; }
+.certificate-chain-grid span { color: #e6efe2; }
+.certificate-chain-status.valid { background: #0d1f12; color: #4ade80; }
+.certificate-chain-status.invalid { background: #1f0d0d; color: #f87171; }
+/* 15d. DNS (B-03/B-04 + nhóm A B5): .dns-stat-value.error #dc2626 trên
+   #111711 = 3.77:1; .dns-record-subtitle, .dns-stat-label #64748b ~3.9:1;
+   .dnssec-row .label #475569 = 2.48:1, .value.success #15803d = 3.74:1,
+   .value.error #b91c1c = 2.90:1, .dns-loading-note #64748b = 3.95:1.
+   Chữ "Đang kiểm tra..." (.loading p, style.css:933) cũng #64748b trên
+   #111711 = 3.82:1 — vá chung ở đây (kiểm chứng live tab SSL Check). */
+.dns-stat-label { color: #7d8a78; }
+.dns-stats-card .dns-stat-label { color: #7d8a78; }
+.dns-stat-value.error { color: #f87171; }
+.dns-record-subtitle { color: #7d8a78; }
+.dnssec-row .label { color: #c9d6c5; }
+.dnssec-row .value.success { color: #4ade80; }
+.dnssec-row .value.error { color: #f87171; }
+.dns-loading-note { color: #7d8a78; }
+.loading p { color: #7d8a78; }
+/* 15e. Email Auth (B-06): .email-auth-query / .email-auth-empty #64748b
+   trên nền đỏ sẫm #1f0d0d = 3.93:1 -> #7d8a78 = 5.15:1. */
+.email-auth-query { color: #7d8a78; }
+.email-auth-empty { color: #7d8a78; }
+/* 15f. DNS History — badge loại record do main.js:1218 render inline
+   (background:<màu>18; color:<màu>; border:<màu>40). Mỗi màu gốc tối
+   trên nền tối đều dưới chuẩn (A #2563eb 3.63:1, AAAA #7c3aed 3.30:1,
+   mặc định #475569 2.48:1) nên map sang biến thể sáng cùng tông, giữ
+   mã màu phân biệt loại record. !important để thắng inline style. */
+.history-type-badge[style*="#2563eb"] {
+    color: #60a5fa !important;
+    background-color: rgba(96, 165, 250, 0.16) !important;
+    border-color: rgba(96, 165, 250, 0.45) !important;
+}
+.history-type-badge[style*="#7c3aed"] {
+    color: #a78bfa !important;
+    background-color: rgba(167, 139, 250, 0.16) !important;
+    border-color: rgba(167, 139, 250, 0.45) !important;
+}
+.history-type-badge[style*="#d97706"] {
+    color: #fbbf24 !important;
+    background-color: rgba(251, 191, 36, 0.16) !important;
+    border-color: rgba(251, 191, 36, 0.45) !important;
+}
+.history-type-badge[style*="#059669"] {
+    color: #34d399 !important;
+    background-color: rgba(52, 211, 153, 0.16) !important;
+    border-color: rgba(52, 211, 153, 0.45) !important;
+}
+.history-type-badge[style*="#db2777"] {
+    color: #f472b6 !important;
+    background-color: rgba(244, 114, 182, 0.16) !important;
+    border-color: rgba(244, 114, 182, 0.45) !important;
+}
+.history-type-badge[style*="#0891b2"] {
+    color: #22d3ee !important;
+    background-color: rgba(34, 211, 238, 0.16) !important;
+    border-color: rgba(34, 211, 238, 0.45) !important;
+}
+.history-type-badge[style*="#64748b"] {
+    color: #94a3b8 !important;
+    background-color: rgba(148, 163, 184, 0.16) !important;
+    border-color: rgba(148, 163, 184, 0.45) !important;
+}
+.history-type-badge[style*="#b45309"] {
+    color: #fbbf24 !important;
+    background-color: rgba(251, 191, 36, 0.16) !important;
+    border-color: rgba(251, 191, 36, 0.45) !important;
+}
+.history-type-badge[style*="#0d9488"] {
+    color: #2dd4bf !important;
+    background-color: rgba(45, 212, 191, 0.16) !important;
+    border-color: rgba(45, 212, 191, 0.45) !important;
+}
+.history-type-badge[style*="#475569"] {
+    color: #94a3b8 !important;
+    background-color: rgba(148, 163, 184, 0.16) !important;
+    border-color: rgba(148, 163, 184, 0.45) !important;
+}
+/* 15g. SSL Bundle — hộp kết quả PFX/ZIP (main.js:2571/2583): đợt 1 chỉ vá
+   nền (#fef3c7 -> #1d1807, #dcfce7 -> #0d1f12), chữ con (h3) giữ màu tối
+   theo var sẽ chìm nếu cascade đổi — khóa rõ chữ sáng cho 2 hộp tint.
+   (Đo live: h3 qua polish var(--ui-text) đã sáng, rule này giữ chắc.) */
+#additionalResults .result-box[style*="#fef3c7"] h3,
+#additionalResults .result-box[style*="#dcfce7"] h3 { color: #e6efe2; }
+/* 15h. Free SSL — số step 2–5 chưa active (C24): .step-num #7d8a78 trên
+   nền #22301f = 3.83:1 -> #c9d6c5 = 9.21:1. Rule active/done đặc hiệu
+   hơn (0,3,0) nên không bị đè. Timestamp log (C25, main.js:3192 inline
+   #64748b trên #070a07 = 4.18:1) -> #7d8a78 = 5.47:1. LƯU Ý: timeSpan
+   gán bằng style.cssText nên trình duyệt tuần tự hóa màu thành
+   rgb(100, 116, 139) trong attribute — selector hex KHÔNG khớp, phải
+   thêm selector rgb (giữ cả hai cho chắc). */
+.freessl-step .step-num { color: #c9d6c5; }
+#freesslTerminalBody span[style*="#64748b"],
+#freesslTerminalBody span[style*="rgb(100, 116, 139)"] { color: #7d8a78 !important; }
+/* 15i. SSL Bundle — ghi chú private key (C23): .input-note #64748b trên
+   #111711 = 3.82:1 -> #7d8a78 = 5.01:1. Tiêu đề "Private Key (Optional)"
+   (C28): .result-box h3 dùng justify-content: space-between nên icon bị
+   đẩy trái, chữ bị đẩy sát mép phải; h3 nào KHÔNG có .btn-group thì về
+   flex-start (h3 có nút Copy/Download giữ space-between như cũ). */
+.input-note { color: #7d8a78; }
+.result-box h3:not(:has(.btn-group)) { justify-content: flex-start; }
+/* 15j. Nút nổi "Hiển thị SSL" (C26/C27): bỏ neo fixed giữa viewport
+   (style.css:1670 position:fixed; right:26px; top:50% đè lên ô Bundle
+   3.434 px² và góc dropzone ZIP 812 px² khi cuộn). Đưa về luồng tài liệu
+   ngay dưới khối chọn chế độ nhập, căn phải — không còn phủ lên bất cứ
+   nội dung nào khi cuộn, vẫn hiện đúng ở chế độ ZIP/Folder (do JS điều
+   khiển .is-hidden). LƯU Ý: nút này vốn bị main.js:4229 dời ra
+   document.body để phục vụ position:fixed — đã gỡ đoạn dời đó (cả
+   main.js và main.min.js, file sau mới là file trình duyệt load) vì
+   CSS không thể đưa node về lại tab; chỉ còn position:static thì việc
+   dời ra body làm nút rơi xuống cuối trang và vẫn đè #additionalResults
+   3.053 px² khi cuộn (đo live đợt 2). polish.css:702 đặt bottom/right
+   cho mobile cũng vô hiệu khi position đã static. */
+.ssl-quick-float {
+    position: static;
+    transform: none;
+    display: flex;
+    justify-content: flex-end;
+    margin: 12px 0;
+    z-index: auto;
+}
+/* 15k. DNS History — chế độ CÓ records (phát hiện thêm khi kiểm chứng đợt 2:
+   lần này 8 nguồn trả dữ liệu thật, 196 records — nhóm B không thấy vì
+   0 records): tiêu đề loại record + tiêu đề bản ghi #0f172a trên nền tối =
+   1.02–1.05:1 (tàng hình); đếm/meta/ghi chú #64748b = 3.61–3.95:1. */
+.history-type-title { color: #e6efe2; }
+.history-type-count { color: #7d8a78; }
+.history-bucket-meta { color: #7d8a78; }
+.history-record-title { color: #e6efe2; }
+.history-record-note { color: #7d8a78; }
+.history-meta-chip b { color: #c9d6c5; }
+/* ==========================================================================
+   16. Mobile: sidebar hiện TRỌN 11 mục + 2 tiêu đề nhóm trong 1 màn hình,
+       không thanh cuộn dọc (yêu cầu user 20:18, ảnh image-2b18f586.png).
+       Hiện trạng gốc: ≤980px ẩn hết .tab-btn/.nav-group-header, chỉ còn
+       <select> (.tab-select) — user vẫn thấy danh sách nút kèm thanh cuộn
+       (chế độ desktop / màn hẹp) nên yêu cầu hiện trọn danh sách.
+       Cách làm: ≤768px hiện lại nút + tiêu đề nhóm, ẩn <select>, thu gọn
+       chiều cao (nút 40px, tiêu đề nhóm ~22px, gap 4px, divider gọn).
+       KHÔNG dùng overflow:hidden để giấu tràn — đo thật chiều cao khối
+       nav so với viewport (390×844 và 390×700) ở bước kiểm chứng.
+       Desktop (>768px) không đổi: mọi rule đều trong media này.
+   ========================================================================== */
+@media (max-width: 768px) {
+    .tab-nav {
+        gap: 4px;
+        padding: 10px 12px 12px;
+    }
+    .tab-nav .tab-select { display: none; }
+    .tab-nav .nav-group-header {
+        display: block;
+        padding: 8px 12px 2px;
+        margin-top: 0;
+    }
+    .tab-nav .nav-divider {
+        display: block;
+        margin: 6px 12px;
+    }
+    .tab-nav .tab-btn {
+        display: flex;
+        min-height: 40px;
+        padding: 6px 12px;
+    }
+    .brand { padding: 0 8px 6px; }
+}

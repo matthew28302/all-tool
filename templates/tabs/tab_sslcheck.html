@@ -5,7 +5,7 @@
 <div class="search-box">
 <div class="search-row">
 <input class="search-input" id="sslDomainInput" onkeypress="if(event.key==='Enter')checkSSL()" placeholder="Nhập tên miền (vd: google.com)" type="text"/>
-<button class="btn btn-primary" id="checkSslBtn" onclick="checkSSL()"><span class="icon" data-lucide="shield"></span></button>
+<button class="btn btn-primary" id="checkSslBtn" onclick="checkSSL()" aria-label="Kiểm tra SSL"><span class="icon" data-lucide="shield"></span> Kiểm tra</button>
 </div>
 </div>
 <div class="loading" id="sslLoading">
@@ -29,11 +29,11 @@
 <div class="card-sub">ngày</div>
 </div>
 <div class="ssl-info-card full">
-<div class="card-title">DATE CERT</div>
+<div class="card-title">Ngày chứng chỉ</div>
 <div class="cert-date-grid">
-<div class="cert-date-label">Valid From :</div>
+<div class="cert-date-label">Từ ngày:</div>
 <div class="cert-date-value" id="sslValidFrom">-</div>
-<div class="cert-date-label">Valid To   :</div>
+<div class="cert-date-label">Đến ngày:</div>
 <div class="cert-date-value" id="sslValidTo">-</div>
 </div>
 </div>

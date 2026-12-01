@@ -15,11 +15,133 @@
             });
             return __libPromises[name];
         }
+        // L2 (01/12/2026): forge/JSZip vendor vào static/vendor/ và load
+        // local — bỏ phụ thuộc CDN cdnjs cho tính năng lõi (Decoder/Match/
+        // Bundle chết toàn bộ khi CDN không tải được).
         function ensureForge() {
-            return ensureLib('forge', 'https://cdnjs.cloudflare.com/ajax/libs/forge/0.10.0/forge.min.js', 'forge');
+            return ensureLib('forge', '/static/vendor/forge.min.js', 'forge');
         }
         function ensureJszip() {
-            return ensureLib('jszip', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js', 'JSZip');
+            return ensureLib('jszip', '/static/vendor/jszip.min.js', 'JSZip');
+        }
+
+
+        // ========== API token auth (ALLTOOL_API_TOKEN, nhóm bảo mật 30/11) ==========
+        // Khi server bật token (env ALLTOOL_API_TOKEN), mọi /api/* cần header
+        // X-API-Token; khi chưa bật, API mở như cũ và KHÔNG hiện prompt nào.
+        // Token do người dùng nhập 1 lần, chỉ lưu trong sessionStorage (đóng tab
+        // là mất), không hardcode, không ghi log, không dùng localStorage.
+        const __API_TOKEN_KEY = 'alltool_api_token';
+        let __apiTokenPrompt = null;       // promise của prompt đang mở (chia sẻ giữa các request 401 cùng lúc)
+        let __apiTokenNoPromptUntil = 0;   // chống spam prompt (polling / token sai)
+        function __getApiToken() {
+            try { return sessionStorage.getItem(__API_TOKEN_KEY) || ''; } catch (e) { return ''; }
+        }
+        function __setApiToken(token) {
+            try {
+                if (token) sessionStorage.setItem(__API_TOKEN_KEY, token);
+                else sessionStorage.removeItem(__API_TOKEN_KEY);
+            } catch (e) {}
+        }
+        // E3: KHÔNG dùng window.prompt() modal (chặn main thread, kẹt tab
+        // Vivaldi/CDP). Hỏi token bằng hộp thoại inline trong trang.
+        function __askApiToken() {
+            if (__apiTokenPrompt) return __apiTokenPrompt;
+            __apiTokenPrompt = new Promise((resolve) => {
+                let box = document.getElementById('apiTokenDialog');
+                if (!box) {
+                    box = document.createElement('div');
+                    box.id = 'apiTokenDialog';
+                    box.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:9999;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,.25);padding:14px 16px;max-width:min(92vw,480px);width:480px;';
+                    box.innerHTML = '<div style="font-weight:700;margin-bottom:6px">API yêu cầu token truy cập</div>' +
+                        '<div style="font-size:.82rem;color:#475569;margin-bottom:8px">Nhập X-API-Token (chỉ lưu trong tab này, đóng tab là mất).</div>' +
+                        '<input id="apiTokenDialogInput" type="password" autocomplete="off" placeholder="X-API-Token" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;box-sizing:border-box">' +
+                        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">' +
+                        '<button type="button" id="apiTokenDialogCancel" class="btn btn-secondary">Hủy</button>' +
+                        '<button type="button" id="apiTokenDialogOk" class="btn btn-primary">Lưu token</button></div>';
+                    document.body.appendChild(box);
+                }
+                box.style.display = 'block';
+                const input = box.querySelector('#apiTokenDialogInput');
+                const done = (token) => {
+                    box.style.display = 'none';
+                    if (token) __setApiToken(token);
+                    else __apiTokenNoPromptUntil = Date.now() + 60000; // hủy/không nhập: 60s sau mới hỏi lại
+                    resolve(token || null);
+                };
+                box.querySelector('#apiTokenDialogOk').onclick = () => done((input.value || '').trim());
+                box.querySelector('#apiTokenDialogCancel').onclick = () => done(null);
+                input.onkeydown = (e) => { if (e.key === 'Enter') done((input.value || '').trim()); if (e.key === 'Escape') done(null); };
+                input.value = '';
+                setTimeout(() => input.focus(), 0);
+            }).finally(() => { __apiTokenPrompt = null; });
+            return __apiTokenPrompt;
+        }
+
+        // E4: validate định dạng domain phía client (cùng quy tắc với backend
+        // _validate_domain_format) — báo ngay, không round-trip server.
+        function validateDomainFormat(value) {
+            const domain = String(value || '').trim().toLowerCase()
+                .replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
+            if (!domain) return 'Vui lòng nhập tên miền.';
+            if (domain.length > 253) return 'Domain quá dài (tối đa 253 ký tự).';
+            if (!domain.includes('.')) return 'Domain không hợp lệ (phải là FQDN, vd example.com): ' + domain;
+            if (domain.includes('..') || domain.startsWith('.') || domain.endsWith('.')) return 'Domain không hợp lệ (dấu chấm sai vị trí): ' + domain;
+            const labels = domain.split('.');
+            for (const label of labels) {
+                if (!label) return 'Domain không hợp lệ (label rỗng): ' + domain;
+                if (label.length > 63) return 'Label quá dài (tối đa 63 ký tự): ' + label;
+                if (label.startsWith('-') || label.endsWith('-')) return 'Dấu gạch ngang sai vị trí trong label: ' + label;
+                if (!/^[a-z0-9-]+$/.test(label)) return 'Ký tự không hợp lệ trong domain: ' + domain;
+            }
+            return null;
+        }
+        // Hiển thị nội dung log dài để user tự copy, không dùng prompt modal.
+        function showInlineCopyText(text, note) {
+            let box = document.getElementById('inlineCopyBox');
+            if (!box) {
+                box = document.createElement('textarea');
+                box.id = 'inlineCopyBox';
+                box.readOnly = true;
+                box.rows = 8;
+                box.style.cssText = 'width:100%;box-sizing:border-box;margin-top:8px;font-family:ui-monospace,monospace;font-size:.78rem;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;';
+                document.body.appendChild(box);
+            }
+            box.value = text || '';
+            box.style.display = 'block';
+            box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            box.focus();
+            box.select();
+            return box;
+        }
+        // allowPrompt=false cho request nền/tự động (polling, khôi phục lúc mở
+        // trang): 401 thì trả về luôn, KHÔNG hỏi token — prompt chỉ hiện khi
+        // người dùng bấm nút/kiểm tra.
+        async function apiFetch(url, options = {}, allowPrompt = true) {
+            const doFetch = (token) => {
+                const headers = new Headers(options.headers || {});
+                if (token) headers.set('X-API-Token', token);
+                return fetch(url, { ...options, headers });
+            };
+            let resp = await doFetch(__getApiToken());
+            if (resp.status !== 401 || !allowPrompt || Date.now() < __apiTokenNoPromptUntil) return resp;
+            const token = await __askApiToken();
+            if (!token) return resp; // người dùng hủy/không nhập -> trả 401 gốc cho caller xử lý
+            const retry = await doFetch(token);
+            if (retry.status === 401) {
+                __setApiToken(''); // token sai -> xóa để lần sau hỏi lại
+                __apiTokenNoPromptUntil = Date.now() + 60000;
+            }
+            return retry;
+        }
+
+        // Lỗi API có cấu trúc {error: {code, message}} (backend _api_error) hoặc
+        // chuỗi cũ {error: "..."} — luôn trả về message dạng chuỗi để hiển thị.
+        function apiErrorMessage(data, fallback) {
+            const err = data && data.error;
+            if (err && typeof err === 'object') return err.message || fallback || 'Đã xảy ra lỗi.';
+            if (typeof err === 'string' && err) return err;
+            return fallback || 'Đã xảy ra lỗi.';
         }
 
         // ========== Tab Switching ==========
@@ -42,6 +164,10 @@
                 panel.classList.toggle('active', isActive);
                 panel.hidden = !isActive;
             });
+
+            // Đồng bộ <select> chọn tab trên điện thoại (P2)
+            const tabSelect = document.getElementById('tabSelect');
+            if (tabSelect && tabSelect.value !== nextTab) tabSelect.value = nextTab;
 
             if (options.focusTab) {
                 const activeBtn = document.querySelector(`.tab-btn[data-tab="${nextTab}"]`);
@@ -117,6 +243,7 @@
         }
 
         function emailAuthStatusBadge(status) {
+            if (status === 'lookup_error') return '<span class="email-auth-status missing">Không kiểm tra được</span>';
             const found = status === 'found';
             return '<span class="email-auth-status ' + (found ? 'found' : 'missing') + '">' + (found ? 'Found' : 'Not found') + '</span>';
         }
@@ -124,12 +251,15 @@
         function renderEmailAuth(data) {
             const checks = document.getElementById('emailAuthChecks');
             const cards = [
-                { key: 'mx', label: 'MX', query: data.domain, records: data.mx || [], status: data.mx?.length ? 'found' : 'not_found' },
+                { key: 'mx', label: 'MX', query: data.domain, records: data.mx || [], status: data.mx_status || (data.mx?.length ? 'found' : 'not_found') },
                 { key: 'spf', label: 'SPF', query: data.spf?.query, records: data.spf?.records || [], status: data.spf?.status },
-                { key: 'dkim', label: 'DKIM', query: data.dkim?.length ? data.dkim.map(item => item.name).join(' | ') : 'Các selector DKIM phổ biến', records: (data.dkim || []).flatMap(item => item.records || []), status: data.dkim?.length ? 'found' : 'not_found' },
+                { key: 'dkim', label: 'DKIM', query: data.dkim?.length ? data.dkim.map(item => item.name).join(' | ') : 'Các selector DKIM phổ biến', records: (data.dkim || []).flatMap(item => item.records || []), status: data.dkim?.length ? 'found' : ((data.dns_lookup_error || (data.dkim_error_selectors || []).length) ? 'lookup_error' : 'not_found') },
                 { key: 'dmarc', label: 'DMARC', query: data.dmarc?.query, records: data.dmarc?.records || [], status: data.dmarc?.status }
             ];
-            checks.innerHTML = cards.map(card => '<article class="email-auth-check-card ' + (card.status === 'found' ? 'is-found' : 'is-missing') + '">' +
+            const lookupBanner = data.dns_lookup_error
+                ? '<div class="message message-error" style="margin-bottom:12px">Không kiểm tra được DNS: tầng tra cứu DNS lỗi nên không thể kết luận SPF/DKIM/DMARC. Các thẻ "Not found" bên dưới không có nghĩa là domain không có bản ghi — hãy kiểm tra lại khi mạng DNS ổn định.</div>'
+                : '';
+            checks.innerHTML = lookupBanner + cards.map(card => '<article class="email-auth-check-card ' + (card.status === 'found' ? 'is-found' : 'is-missing') + '">' +
                 '<div class="email-auth-check-head"><h3>' + card.label + '</h3>' + emailAuthStatusBadge(card.status) + '</div>' +
                 '<div class="email-auth-query">' + escapeHtml(card.query || '-') + '</div>' +
                 '<div class="email-auth-records">' + (card.records.length ? card.records.map(record => '<code>' + escapeHtml(record) + '</code>').join('') : '<span class="email-auth-empty">Không phát hiện bản ghi phù hợp</span>') + '</div>' +
@@ -139,19 +269,21 @@
 
         async function checkEmailAuth() {
             const domain = document.getElementById('emailAuthDomainInput').value.trim();
-            if (!domain) { alert('Vui lòng nhập tên miền'); return; }
+            if (!domain) { setMessage('emailAuthMessage', 'error', 'Vui lòng nhập tên miền'); return; }
+            const _fmtErr = validateDomainFormat(domain);
+            if (_fmtErr) { setMessage('emailAuthMessage', 'error', _fmtErr); return; }
             const ctrl = __takeover('emailauth');
             __setBusy('checkEmailBtn', true);
             document.getElementById('emailAuthLoading').classList.add('show');
             document.getElementById('emailAuthResults').classList.remove('show');
             clearMessage('emailAuthMessage');
             try {
-                const response = await fetch('/api/check-email-auth', {
+                const response = await apiFetch('/api/check-email-auth', {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({ domain }), signal: ctrl.signal
                 });
                 const data = await response.json();
-                if (!response.ok || data.error) throw new Error(data.error || 'Không thể kiểm tra Email Authentication');
+                if (!response.ok || data.error) throw new Error(apiErrorMessage(data, 'Không thể kiểm tra Email Authentication'));
                 renderEmailAuth(data);
             } catch (error) {
                 if (error && error.name === 'AbortError') return;
@@ -220,7 +352,9 @@
         // ========== SSL Check ==========
         async function checkSSL() {
             const domain = document.getElementById('sslDomainInput').value.trim();
-            if (!domain) { alert('Vui lòng nhập tên miền'); return; }
+            if (!domain) { setMessage('sslCheckMessage', 'error', 'Vui lòng nhập tên miền'); return; }
+            const _fmtErr = validateDomainFormat(domain);
+            if (_fmtErr) { setMessage('sslCheckMessage', 'error', _fmtErr); return; }
 
             const ctrl = __takeover('sslcheck');
             __setBusy('checkSslBtn', true);
@@ -229,7 +363,7 @@
             clearMessage('sslCheckMessage');
 
             try {
-                const response = await fetch('/api/check-ssl', {
+                const response = await apiFetch('/api/check-ssl', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ domain: domain }),
@@ -239,17 +373,17 @@
 
                 const hasCertDates = Boolean(data.valid_from || data.valid_to);
                 if (data.error && !hasCertDates) {
-                    setMessage('sslCheckMessage', 'error', '❌ ' + data.error);
+                    setMessage('sslCheckMessage', 'error', apiErrorMessage(data));
                     document.getElementById('sslCheckResults').classList.remove('show');
                 } else {
                     renderSSLResults(data);
                     if (data.error) {
-                        setMessage('sslCheckMessage', 'info', 'ℹ️ ' + data.error);
+                        setMessage('sslCheckMessage', 'info', apiErrorMessage(data));
                     }
                 }
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
-                setMessage('sslCheckMessage', 'error', '❌ Lỗi kết nối: ' + err.message);
+                setMessage('sslCheckMessage', 'error', 'Lỗi kết nối: ' + err.message);
             } finally {
                 __settle('sslcheck', ctrl, () => {
                     document.getElementById('sslLoading').classList.remove('show');
@@ -262,9 +396,9 @@
             // Status
             const statusEl = document.getElementById('sslStatus');
             if (data.valid) {
-                statusEl.innerHTML = '<span class="ssl-status-badge valid">✓ Hợp lệ</span>';
+                statusEl.innerHTML = '<span class="ssl-status-badge valid">Hợp lệ</span>';
             } else {
-                statusEl.innerHTML = '<span class="ssl-status-badge invalid">✗ Không hợp lệ</span>';
+                statusEl.innerHTML = '<span class="ssl-status-badge invalid">Không hợp lệ</span>';
             }
             
             // Days remaining with color coding
@@ -364,13 +498,19 @@
                         const issuer = item.issuer || '-';
                         const subject = item.subject || '-';
                         const mismatch = item.ok && !item.matched ? '<div style="color:#b45309;font-size:0.75rem;margin-top:4px">Cert không khớp domain (subject: ' + escapeHtml(subject) + ')</div>' : '';
-                        const error = item.error ? ('<div style="color:#b91c1c;font-size:0.75rem;margin-top:4px">' + escapeHtml(item.error) + '</div>') : '';
+                        // E11: port không phục vụ SSL thì ghi rõ, đừng để 'Fail /
+                        // Timeout' khiến người đọc tưởng SSL hỏng. Timeout ở
+                        // port phụ cũng chỉ là 'không phản hồi' — không kết
+                        // luận được SSL hỏng.
+                        const noSsl = !item.ok && item.error_code === 'no_ssl';
+                        const portLabel = ok ? 'Valid' : (item.error_code === 'timeout' ? 'Không phản hồi' : 'Không có SSL');
+                        const error = item.error ? ('<div style="color:#b91c1c;font-size:0.75rem;margin-top:4px">' + escapeHtml(noSsl ? 'Không phục vụ SSL trên cổng này' : (item.error_code === 'timeout' ? 'Cổng không phản hồi trong 3s — có thể không phục vụ SSL' : item.error)) + '</div>') : '';
                         const border = ok ? '1px solid #86efac' : '1px solid #fecaca';
                         const bg = ok ? '#f0fdf4' : '#fef2f2';
                         return '<article style="padding:10px;border-radius:10px;border:' + border + ';background:' + bg + '">' +
                             '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
                                 '<strong>Port ' + escapeHtml(item.port) + '</strong>' +
-                                '<span style="padding:2px 8px;border-radius:999px;font-size:0.7rem;font-weight:800;color:' + (ok ? '#15803d' : '#b91c1c') + ';background:' + (ok ? '#dcfce7' : '#fee2e2') + '">' + (ok ? 'Valid' : 'Fail') + '</span>' +
+                                '<span style="padding:2px 8px;border-radius:999px;font-size:0.7rem;font-weight:800;color:' + (ok ? '#15803d' : '#b91c1c') + ';background:' + (ok ? '#dcfce7' : '#fee2e2') + '">' + portLabel + '</span>' +
                             '</div>' +
                             '<div style="margin-top:6px;font-size:0.78rem;color:#475569">' + escapeHtml(days) + ' · hết hạn ' + escapeHtml(validTo) + '</div>' +
                             '<div style="margin-top:4px;font-size:0.78rem;color:#334155;overflow-wrap:anywhere">Subject: ' + escapeHtml(subject) + '</div>' +
@@ -388,7 +528,7 @@
         // ========== Host Check ==========
         async function checkHost() {
             const host = document.getElementById('hostInput').value.trim();
-            if (!host) { alert('Vui lòng nhập IP hoặc Domain'); return; }
+            if (!host) { setMessage('hostCheckMessage', 'error', 'Vui lòng nhập IP hoặc Domain'); return; }
 
             const ctrl = __takeover('hostcheck');
             __setBusy('checkHostBtn', true);
@@ -397,7 +537,7 @@
             clearMessage('hostCheckMessage');
 
             try {
-                const response = await fetch('/api/check-host', {
+                const response = await apiFetch('/api/check-host', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ host: host }),
@@ -406,16 +546,16 @@
                 const data = await response.json();
 
                 if (data.error && !data.ip) {
-                    setMessage('hostCheckMessage', 'error', '❌ ' + data.error);
+                    setMessage('hostCheckMessage', 'error', apiErrorMessage(data));
                 } else {
                     renderHostResults(data);
                     if (data.error) {
-                        setMessage('hostCheckMessage', 'info', 'ℹ️ ' + data.error);
+                        setMessage('hostCheckMessage', 'info', apiErrorMessage(data));
                     }
                 }
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
-                setMessage('hostCheckMessage', 'error', '❌ Lỗi kết nối: ' + err.message);
+                setMessage('hostCheckMessage', 'error', 'Lỗi kết nối: ' + err.message);
             } finally {
                 __settle('hostcheck', ctrl, () => {
                     document.getElementById('hostLoading').classList.remove('show');
@@ -439,7 +579,7 @@
                 const parts = [data.city, data.region, data.country].filter(Boolean);
                 const badge = document.createElement('span');
                 badge.className = 'location-badge';
-                badge.textContent = '📍 ' + parts.join(', ');
+                badge.textContent = parts.join(', ');
                 locEl.appendChild(badge);
             } else {
                 locEl.textContent = '-';
@@ -509,7 +649,10 @@
 
         async function checkDNS() {
             var domain = document.getElementById('domainInput').value.trim();
-            if (!domain) { alert('Vui lòng nhập tên miền'); return; }
+            if (!domain) { setMessage('dnsMessage', 'error', 'Vui lòng nhập tên miền'); return; }
+            var _fmtErr = validateDomainFormat(domain);
+            if (_fmtErr) { setMessage('dnsMessage', 'error', _fmtErr); return; }
+            clearMessage('dnsMessage');
 
             var recordTypes = [];
             document.querySelectorAll('#recordTypes input:checked').forEach(cb => recordTypes.push(cb.value));
@@ -517,7 +660,7 @@
             if (dnsMode === 'basic') {
                 recordTypes = ['A','TXT','MX','SOA','NS'];
             }
-            if (recordTypes.length === 0) { alert('Vui lòng chọn ít nhất 1 loại record'); return; }
+            if (recordTypes.length === 0) { setMessage('dnsMessage', 'error', 'Vui lòng chọn ít nhất 1 loại record'); return; }
 
             const ctrl = __takeover('dns');
             __setBusy('checkDnsBtn', true);
@@ -533,7 +676,7 @@
                     body = { domain: domain, record_types: recordTypes };
                 }
 
-                var dnsPromise = fetch(endpoint, {
+                var dnsPromise = apiFetch(endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(body),
@@ -546,7 +689,7 @@
 
                 var response = await dnsPromise;
                 var data = await response.json();
-                if (data.error) { alert('Lỗi: ' + data.error); return; }
+                if (data.error) { setMessage('dnsMessage', 'error', 'Lỗi: ' + apiErrorMessage(data)); return; }
                 if (dnsMode === 'basic') {
                     renderBasicResults(data);
                 } else {
@@ -555,7 +698,7 @@
                 }
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
-                alert('Lỗi kết nối: ' + err.message);
+                setMessage('dnsMessage', 'error', 'Lỗi kết nối: ' + err.message);
             } finally {
                 __settle('dns', ctrl, () => {
                     document.getElementById('loading').classList.remove('show');
@@ -568,10 +711,15 @@
             document.getElementById('summaryDomain').textContent = data.domain || '-';
             document.getElementById('summaryResolvers').textContent = (data.resolver_used && data.resolver_used.ip) ? data.resolver_used.name + ' (' + data.resolver_used.ip + ')' : 'Single resolver';
 
-            var dnssecEnabled = data.dnssec && data.dnssec.enabled;
+            var dnssec = data.dnssec || {};
             var summaryDNSSEC = document.getElementById('summaryDNSSEC');
-            summaryDNSSEC.textContent = dnssecEnabled ? 'Enabled' : 'Disabled';
-            summaryDNSSEC.className = 'dns-stat-value ' + (dnssecEnabled ? 'success' : 'error');
+            if (dnssec.enabled === null || dnssec.lookup_error) {
+                summaryDNSSEC.textContent = 'Không kiểm tra được';
+                summaryDNSSEC.className = 'dns-stat-value warning';
+            } else {
+                summaryDNSSEC.textContent = dnssec.enabled ? 'Enabled' : 'Disabled';
+                summaryDNSSEC.className = 'dns-stat-value ' + (dnssec.enabled ? 'success' : 'error');
+            }
 
             // Build cards for each returned record type
             var records = data.records || {};
@@ -586,10 +734,12 @@
                     ? recList.map(function(item) {
                         return '<span class="dns-record-value">' + escapeHtml(String(item)) + '</span>';
                     }).join('')
-                    : '<span class="dns-empty-value">No record</span>';
+                    : (r.status === 'lookup_error'
+                        ? '<span class="dns-empty-value">Không kiểm tra được (lỗi tra cứu)</span>'
+                        : '<span class="dns-empty-value">No record</span>');
 
                 recordsHtml += '<div class="dns-record-card">' +
-                    '<div class="dns-record-header"><div><div class="dns-record-title">' + escapeHtml(type) + ' (Basic)</div><div class="dns-record-subtitle">Representative record from single resolver</div></div><span class="dns-rate ' + (r.status === 'success' ? 'full' : 'none') + '">' + (r.status === 'success' ? 'OK' : 'No') + '</span></div>' +
+                    '<div class="dns-record-header"><div><div class="dns-record-title">' + escapeHtml(type) + ' (Basic)</div><div class="dns-record-subtitle">Representative record from single resolver</div></div><span class="dns-rate ' + (r.status === 'success' ? 'full' : 'none') + '">' + (r.status === 'success' ? 'OK' : (r.status === 'lookup_error' ? 'Lỗi' : 'No')) + '</span></div>' +
                     '<div class="dns-record-body"><div style="padding:12px;">' +
                     '<div class="dns-resolver-values">' + recMarkup + '</div>' +
                     '</div></div></div>';
@@ -601,12 +751,15 @@
                 '<div class="dns-record-header"><div><div class="dns-record-title">SSL (Basic)</div><div class="dns-record-subtitle">Issuer & Expiry (quick probe)</div></div><span class="dns-rate ' + (ssl.days_remaining>0 ? 'full' : 'none') + '">' + (ssl.days_remaining!=null ? ssl.days_remaining + 'd' : '-') + '</span></div>' +
                 '<div class="dns-record-body"><div style="padding:12px;">' +
                 '<div class="check-result-row ssl-basic-row ' + (ssl.issuer ? 'ok' : 'fail') + '"><strong>Issuer:</strong><span class="ssl-basic-value">' + escapeHtml(ssl.issuer || '-') + '</span></div>' +
-                '<div class="check-result-row ssl-basic-row ' + (ssl.valid_from ? 'ok' : 'fail') + '"><strong>Valid From:</strong><span class="ssl-basic-value">' + (ssl.valid_from ? formatCertDate(ssl.valid_from) : '-') + '</span></div>' +
-                '<div class="check-result-row ssl-basic-row ' + (ssl.valid_to ? 'ok' : 'fail') + '"><strong>Valid To:</strong><span class="ssl-basic-value">' + (ssl.valid_to ? formatCertDate(ssl.valid_to) : '-') + '</span></div>' +
+                '<div class="check-result-row ssl-basic-row ' + (ssl.valid_from ? 'ok' : 'fail') + '"><strong>Từ ngày:</strong><span class="ssl-basic-value">' + (ssl.valid_from ? formatCertDate(ssl.valid_from) : '-') + '</span></div>' +
+                '<div class="check-result-row ssl-basic-row ' + (ssl.valid_to ? 'ok' : 'fail') + '"><strong>Đến ngày:</strong><span class="ssl-basic-value">' + (ssl.valid_to ? formatCertDate(ssl.valid_to) : '-') + '</span></div>' +
                 (ssl.error ? ('<div class="check-result-row fail">Error: ' + escapeHtml(ssl.error) + '</div>') : '') +
                 '</div></div></div>';
 
-            document.getElementById('dnsRecords').innerHTML = recordsHtml + sslHtml;
+            var dnsLookupBannerBasic = data.dns_lookup_error
+                ? '<div class="message message-error" style="margin-bottom:12px">Không kiểm tra được DNS: không liên lạc được với resolver (UDP/DoH đều lỗi). Kết quả "No record" bên dưới không có nghĩa là domain không có bản ghi.</div>'
+                : '';
+            document.getElementById('dnsRecords').innerHTML = dnsLookupBannerBasic + recordsHtml + sslHtml;
             setDnsView(dnsViewMode);
             document.getElementById('results').classList.add('show');
         }
@@ -614,12 +767,21 @@
         function renderResults(data) {
             document.getElementById('summaryDomain').textContent = data.domain;
             var resolverCount = data.summary && data.summary.resolver_count ? data.summary.resolver_count : Object.keys((data.dns_records && data.dns_records.A && data.dns_records.A.servers) || {}).length;
-            document.getElementById('summaryResolvers').textContent = resolverCount + ' public resolvers';
+            var dnsLookupError = !!(data.summary && data.summary.lookup_error);
+            // Khi 0 resolver phản hồi thì KHÔNG ghi "25 public resolvers" như
+            // fact — ghi rõ là không kiểm tra được (P1-6).
+            document.getElementById('summaryResolvers').textContent = dnsLookupError ? 'Không kiểm tra được DNS' : resolverCount + ' public resolvers';
 
             var dnssecEnabled = data.summary.dnssec_enabled;
+            var dnssecUnknown = dnssecEnabled === null || (data.dnssec && data.dnssec.lookup_error);
             var summaryDNSSEC = document.getElementById('summaryDNSSEC');
-            summaryDNSSEC.textContent = dnssecEnabled ? 'Enabled' : 'Disabled';
-            summaryDNSSEC.className = 'dns-stat-value ' + (dnssecEnabled ? 'success' : 'error');
+            if (dnssecUnknown) {
+                summaryDNSSEC.textContent = 'Không kiểm tra được';
+                summaryDNSSEC.className = 'dns-stat-value warning';
+            } else {
+                summaryDNSSEC.textContent = dnssecEnabled ? 'Enabled' : 'Disabled';
+                summaryDNSSEC.className = 'dns-stat-value ' + (dnssecEnabled ? 'success' : 'error');
+            }
 
             var recordsHtml = '';
             var recordTypes = Object.keys(data.dns_records || {});
@@ -636,10 +798,12 @@
                     var serverData = typeData.servers[serverName];
                     var hasRecords = serverData.records && serverData.records.length > 0;
                     var statusClass = serverData.status === 'success' ? 'success' : 'error';
-                    var statusIcon = serverData.status === 'success' ? '✓' : '✕';
+                    var statusIcon = serverData.status === 'success' ? 'OK' : 'Lỗi';
                     var recordsStr = hasRecords
                         ? serverData.records.map(function(record) { return '<span class="dns-record-value">' + escapeHtml(record) + '</span>'; }).join('')
-                        : '<span class="dns-empty-value">No record</span>';
+                        : (serverData.status === 'lookup_error'
+                            ? '<span class="dns-empty-value">Không kiểm tra được (lỗi tra cứu)</span>'
+                            : '<span class="dns-empty-value">No record</span>');
 
                     resolverHtml += '<div class="dns-resolver-card ' + statusClass + '">' +
                         '<div class="dns-resolver-top"><div><div class="dns-resolver-name">' + escapeHtml(serverName) + '</div><div class="dns-resolver-ip">' + escapeHtml(serverData.ip) + '</div></div><span class="dns-resolver-status ' + statusClass + '">' + statusIcon + '</span></div>' +
@@ -652,7 +816,10 @@
                     '<div class="dns-record-body"><div class="dns-resolver-grid">' + resolverHtml + '</div></div>' +
                 '</div>';
             });
-            document.getElementById('dnsRecords').innerHTML = recordsHtml;
+            var dnsLookupBanner = dnsLookupError
+                ? '<div class="message message-error" style="margin-bottom:12px">Không kiểm tra được DNS: không resolver nào trong ' + resolverCount + ' public resolver phản hồi (mạng DNS bị chặn/lỗi). Bảng trống bên dưới không có nghĩa là domain không có bản ghi.</div>'
+                : '';
+            document.getElementById('dnsRecords').innerHTML = dnsLookupBanner + recordsHtml;
             setDnsView(dnsViewMode);
 
             document.getElementById('results').classList.add('show');
@@ -691,13 +858,14 @@
             const domains = parseBulkDomains(text);
 
             if (domains.length === 0) {
-                alert('Vui lòng nhập ít nhất 1 tên miền');
+                setMessage('bulkDnsMessage', 'error', 'Vui lòng nhập ít nhất 1 tên miền');
                 return;
             }
             if (domains.length > BULK_MAX_DOMAINS) {
-                alert(`Tối đa ${BULK_MAX_DOMAINS} domain/lần (bạn nhập ${domains.length}). Hãy chia nhỏ danh sách.`);
+                setMessage('bulkDnsMessage', 'error', `Tối đa ${BULK_MAX_DOMAINS} domain/lần (bạn nhập ${domains.length}). Hãy chia nhỏ danh sách.`);
                 return;
             }
+            clearMessage('bulkDnsMessage');
 
             // Batch settings
             const batchSize = 60; // domains per request
@@ -718,7 +886,7 @@
             let aggregated = [];
             let resolvedCount = 0;
             const fetchBatch = async (batch) => {
-                const response = await fetch('/api/check-dns-bulk', {
+                const response = await apiFetch('/api/check-dns-bulk', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ domains: batch }),
@@ -739,8 +907,8 @@
                     const results = await Promise.all(inFlight);
                     for (const data of results) {
                         if (data.error) {
-                            alert('Lỗi: ' + data.error);
-                            throw new Error(data.error);
+                            setMessage('bulkDnsMessage', 'error', 'Lỗi: ' + apiErrorMessage(data));
+                            throw new Error(apiErrorMessage(data));
                         }
                         const rows = Array.isArray(data.results) ? data.results : [];
                         aggregated = aggregated.concat(rows);
@@ -749,8 +917,13 @@
                     }
 
                     // Update summaries progressively (bộ đếm cộng dồn, không filter lại toàn bộ)
+                    // N2 (01/12): đếm 'Không có IP' trực tiếp từng dòng.
+                    // Công thức cũ (tổng − Có IP − lookup_error) trừ trùng
+                    // dòng vừa có IP vừa lookup_error (vd cnn.com có IP
+                    // nhưng NS lỗi) nên Missing ra số âm.
+                    const missingCount = aggregated.filter(item => (!item.ip || item.ip === '-') && !item.lookup_error).length;
                     document.getElementById('bulkSummaryResolved').textContent = resolvedCount;
-                    document.getElementById('bulkSummaryMissing').textContent = aggregated.length - resolvedCount;
+                    document.getElementById('bulkSummaryMissing').textContent = missingCount;
                     document.getElementById('bulkSummaryUpdated').textContent = new Date().toLocaleString('vi-VN');
                 }
 
@@ -759,7 +932,9 @@
                 document.getElementById('bulkResults').classList.add('show');
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
-                alert('Lỗi kết nối: ' + (err.message || err));
+                if (!String(err && err.message || '').startsWith('Lỗi')) {
+                    setMessage('bulkDnsMessage', 'error', 'Lỗi kết nối: ' + (err.message || err));
+                }
             } finally {
                 __settle('bulkdns', ctrl, () => {
                     const note = document.querySelector('#bulkLoading .dns-loading-note');
@@ -772,6 +947,19 @@
             }
         }
 
+        // E2: 1 dòng bulk DNS — lookup_error hiện rõ, không gộp thành 'không có IP'.
+        function bulkDnsRowHtml(item) {
+            const mx = item.mx || [];
+            const ns = item.nameserver || [];
+            const lookupNote = item.lookup_error ? '<div class="bulk-error-note">Không tra cứu được DNS (lỗi tra cứu) — không phải "không có IP".</div>' : '';
+            const err = item.error ? '<div class="bulk-error-note">' + escapeHtml(item.error) + '</div>' : '';
+            const ipCell = item.lookup_error ? 'Lỗi tra cứu' : escapeHtml(item.ip || '-');
+            return '<div class="bulk-cell"><span class="bulk-domain-pill">' + escapeHtml(item.domain || '-') + '</span>' + lookupNote + err + '</div>' +
+                '<div class="bulk-cell">' + ipCell + '</div>' +
+                '<div class="bulk-cell">' + bulkRenderValues(mx) + '</div>' +
+                '<div class="bulk-cell">' + bulkRenderValues(ns) + '</div>';
+        }
+
         function appendBulkResults(results) {
             const container = document.getElementById('bulkResultsTable');
             if (!container) return;
@@ -779,13 +967,7 @@
             results.forEach(item => {
                 const row = document.createElement('div');
                 row.className = 'bulk-table-row';
-                const mx = item.mx || [];
-                const ns = item.nameserver || [];
-                const err = item.error ? '<div class="bulk-error-note">' + escapeHtml(item.error) + '</div>' : '';
-                row.innerHTML = '<div class="bulk-cell"><span class="bulk-domain-pill">' + escapeHtml(item.domain || '-') + '</span>' + err + '</div>' +
-                    '<div class="bulk-cell">' + escapeHtml(item.ip || '-') + '</div>' +
-                    '<div class="bulk-cell">' + bulkRenderValues(mx) + '</div>' +
-                    '<div class="bulk-cell">' + bulkRenderValues(ns) + '</div>';
+                row.innerHTML = bulkDnsRowHtml(item);
                 frag.appendChild(row);
             });
             container.appendChild(frag);
@@ -796,8 +978,11 @@
             document.getElementById('bulkCountChip').textContent = (data.count || results.length || 0) + ' domains';
             document.getElementById('bulkSummaryTotal').textContent = data.count || results.length || 0;
             const resolved = results.filter(item => item.ip && item.ip !== '-').length;
+            // N2 (01/12): đếm trực tiếp từng dòng, xem chú thích ở khối
+            // cập nhật progressive phía trên — không trừ chéo lookup_error.
+            const missing = results.filter(item => (!item.ip || item.ip === '-') && !item.lookup_error).length;
             document.getElementById('bulkSummaryResolved').textContent = resolved;
-            document.getElementById('bulkSummaryMissing').textContent = (data.count || results.length || 0) - resolved;
+            document.getElementById('bulkSummaryMissing').textContent = missing;
             document.getElementById('bulkSummaryUpdated').textContent = new Date().toLocaleString('vi-VN');
 
             const container = document.getElementById('bulkResultsTable');
@@ -809,13 +994,7 @@
                 results.forEach(item => {
                     const row = document.createElement('div');
                     row.className = 'bulk-table-row';
-                    const mx = item.mx || [];
-                    const ns = item.nameserver || [];
-                    const err = item.error ? '<div class="bulk-error-note">' + escapeHtml(item.error) + '</div>' : '';
-                    row.innerHTML = '<div class="bulk-cell"><span class="bulk-domain-pill">' + escapeHtml(item.domain || '-') + '</span>' + err + '</div>' +
-                        '<div class="bulk-cell">' + escapeHtml(item.ip || '-') + '</div>' +
-                        '<div class="bulk-cell">' + bulkRenderValues(mx) + '</div>' +
-                        '<div class="bulk-cell">' + bulkRenderValues(ns) + '</div>';
+                    row.innerHTML = bulkDnsRowHtml(item);
                     frag.appendChild(row);
                 });
                 container.appendChild(frag);
@@ -868,15 +1047,15 @@
 
         function sslStatusBadge(item) {
             if (item.error && item.days_remaining === null) {
-                return '<span class="bulk-ssl-badge error">❌ Lỗi</span>';
+                return '<span class="bulk-ssl-badge error">Lỗi</span>';
             }
             const days = item.days_remaining;
             if (days === null || days === undefined) {
                 return '<span class="bulk-ssl-badge error">Không rõ</span>';
             }
-            if (days < 0) return '<span class="bulk-ssl-badge error">⛔ Hết hạn (' + escapeHtml(String(days)) + 'd)</span>';
-            if (days < 30) return '<span class="bulk-ssl-badge warning">⚠️ Còn ' + escapeHtml(String(days)) + ' ngày</span>';
-            return '<span class="bulk-ssl-badge ok">✅ Còn ' + escapeHtml(String(days)) + ' ngày</span>';
+            if (days < 0) return '<span class="bulk-ssl-badge error">Hết hạn (' + escapeHtml(String(days)) + 'd)</span>';
+            if (days < 30) return '<span class="bulk-ssl-badge warning">Còn ' + escapeHtml(String(days)) + ' ngày</span>';
+            return '<span class="bulk-ssl-badge ok">Còn ' + escapeHtml(String(days)) + ' ngày</span>';
         }
 
         function appendBulkSSL(results) {
@@ -912,11 +1091,12 @@
             const text = bulkInput ? bulkInput.value : '';
             const domains = parseBulkDomains(text);
 
-            if (domains.length === 0) { alert('Vui lòng nhập ít nhất 1 tên miền'); return; }
+            if (domains.length === 0) { setMessage('bulkSslMessage', 'error', 'Vui lòng nhập ít nhất 1 tên miền'); return; }
             if (domains.length > BULK_MAX_DOMAINS) {
-                alert(`Tối đa ${BULK_MAX_DOMAINS} domain/lần (bạn nhập ${domains.length}). Hãy chia nhỏ danh sách.`);
+                setMessage('bulkSslMessage', 'error', `Tối đa ${BULK_MAX_DOMAINS} domain/lần (bạn nhập ${domains.length}). Hãy chia nhỏ danh sách.`);
                 return;
             }
+            clearMessage('bulkSslMessage');
 
             const batchSize = 60;
             const batches = [];
@@ -935,7 +1115,7 @@
             let aggregated = [];
             let sslValid = 0, sslExpiring = 0, sslErr = 0;
             const fetchBatch = async (batch) => {
-                const response = await fetch('/api/check-ssl-bulk', {
+                const response = await apiFetch('/api/check-ssl-bulk', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ domains: batch }),
@@ -955,7 +1135,7 @@
 
                     const datas = await Promise.all(inFlight);
                     for (const data of datas) {
-                        if (data.error) { alert('Lỗi: ' + data.error); throw new Error(data.error); }
+                        if (data.error) { setMessage('bulkSslMessage', 'error', 'Lỗi: ' + apiErrorMessage(data)); throw new Error(apiErrorMessage(data)); }
                         const rows = Array.isArray(data.results) ? data.results : [];
                         aggregated = aggregated.concat(rows);
                         appendBulkSSL(rows);
@@ -976,7 +1156,7 @@
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
                 if (!String(err && err.message || '').startsWith('Lỗi')) {
-                    alert('Lỗi kết nối: ' + (err.message || err));
+                    setMessage('bulkSslMessage', 'error', 'Lỗi kết nối: ' + (err.message || err));
                 }
             } finally {
                 __settle('bulkssl', ctrl, () => {
@@ -1059,10 +1239,10 @@
 
             const lastRel = relativeHistoryTime(record.last_seen);
             const metaChips = [];
-            metaChips.push('<span class="history-meta-chip" title="First seen">🕒 First <b>' + escapeHtml(formatHistoryTimestamp(record.first_seen)) + '</b></span>');
-            metaChips.push('<span class="history-meta-chip" title="Last seen">🕓 Last <b>' + escapeHtml(formatHistoryTimestamp(record.last_seen)) + '</b>' + (lastRel ? ' · ' + escapeHtml(lastRel) : '') + '</span>');
+            metaChips.push('<span class="history-meta-chip" title="First seen">First <b>' + escapeHtml(formatHistoryTimestamp(record.first_seen)) + '</b></span>');
+            metaChips.push('<span class="history-meta-chip" title="Last seen">Last <b>' + escapeHtml(formatHistoryTimestamp(record.last_seen)) + '</b>' + (lastRel ? ' · ' + escapeHtml(lastRel) : '') + '</span>');
             if (record.count !== null && record.count !== undefined) {
-                metaChips.push('<span class="history-meta-chip" title="Số lần quan sát">📊 ' + escapeHtml(String(record.count)) + '</span>');
+                metaChips.push('<span class="history-meta-chip" title="Số lần quan sát">' + escapeHtml(String(record.count)) + '</span>');
             }
             if (record.source_label) {
                 metaChips.push('<span class="history-record-src" title="Nguồn">' + escapeHtml(String(record.source_label)) + '</span>');
@@ -1204,51 +1384,74 @@
             document.getElementById('historySummaryDomain').textContent = data.domain || '-';
             document.getElementById('historySummarySources').textContent = String(data.provider_count || (data.sources ? data.sources.length : 0) || 0) + ' sources';
             document.getElementById('historySummaryRecords').textContent = data.total_records || 0;
-            document.getElementById('historySummaryUpdated').textContent = data.timestamp ? new Date(data.timestamp).toLocaleString('vi-VN') : '-';
+            // L3 (01/12): bỏ giây khỏi timestamp — chuỗi có giây
+            // ('14:24:53 1/12/2026') dài hơn ô ở zoom 100% nên bị cắt '…'.
+            document.getElementById('historySummaryUpdated').textContent = data.timestamp ? new Date(data.timestamp).toLocaleString('vi-VN', {hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'}) : '-';
+            // Hiển thị ghi chú khi kết quả chỉ gồm một phần nguồn (hết deadline 20s).
+            if (data.note) setMessage('dnsHistoryMessage', 'info', data.note);
             
             // Show UI container first so spinner and layout are visible
             document.getElementById('dnsHistoryResults').classList.add('show');
             document.getElementById('dnsHistorySourceTabs').innerHTML = '<div style="padding:10px; color:#94a3b8;">Đang xây dựng giao diện, vui lòng đợi...</div>';
             document.getElementById('dnsHistorySourcePanels').innerHTML = '';
 
-            // Defer heavy DOM building to next frame to avoid blocking UI
+            // Defer heavy DOM building to next frame to avoid blocking UI.
+            // S5 (01/12): ở cửa sổ nền rAF bị throttle nên build có thể không
+            // bao giờ chạy — thêm fallback setTimeout 500ms render trực tiếp
+            // nếu rAF chưa chạy; cờ historyDomBuilt chặn render trùng 2 lần.
+            let historyDomBuilt = false;
+            const buildHistoryDom = () => {
+                if (historyDomBuilt) return;
+                historyDomBuilt = true;
+                const sources = Array.isArray(data.sources) ? data.sources : [];
+                const tabs = [];
+                const panes = [];
+
+                sources.forEach(function(source, index) {
+                    const sourceId = String(source.id || 'source-' + index);
+                    const label = source.label || sourceId;
+                    const errBadge = source.status === 'ok' ? '' : ' (lỗi)';
+                    tabs.push('<button type="button" class="history-source-btn' + (source.status === 'ok' ? '' : ' is-error') + '" data-history-source="' + escapeHtml(sourceId) + '" onclick="setDNSHistorySource(\'' + sourceId.replace(/'/g, "\\'") + '\')">' + escapeHtml(label) + ' (' + escapeHtml(String(source.record_count || 0)) + ')' + errBadge + '</button>');
+                    panes.push(renderHistorySourcePane(source));
+                });
+
+                document.getElementById('dnsHistorySourceTabs').innerHTML = tabs.join('');
+                document.getElementById('dnsHistorySourcePanels').innerHTML = panes.join('');
+
+                const activeSource = sources.find(function(source) { return source.id === dnsHistorySourceId; }) || sources[0];
+                if (activeSource) {
+                    setDNSHistorySource(activeSource.id);
+                }
+            };
             requestAnimationFrame(() => {
-                setTimeout(() => {
-                    const sources = Array.isArray(data.sources) ? data.sources : [];
-                    const tabs = [];
-                    const panes = [];
-
-                    sources.forEach(function(source, index) {
-                        const sourceId = String(source.id || 'source-' + index);
-                        const label = source.label || sourceId;
-                        const errBadge = source.status === 'ok' ? '' : ' ⚠';
-                        tabs.push('<button type="button" class="history-source-btn' + (source.status === 'ok' ? '' : ' is-error') + '" data-history-source="' + escapeHtml(sourceId) + '" onclick="setDNSHistorySource(\'' + sourceId.replace(/'/g, "\\'") + '\')">' + escapeHtml(label) + ' (' + escapeHtml(String(source.record_count || 0)) + ')' + errBadge + '</button>');
-                        panes.push(renderHistorySourcePane(source));
-                    });
-
-                    document.getElementById('dnsHistorySourceTabs').innerHTML = tabs.join('');
-                    document.getElementById('dnsHistorySourcePanels').innerHTML = panes.join('');
-
-                    const activeSource = sources.find(function(source) { return source.id === dnsHistorySourceId; }) || sources[0];
-                    if (activeSource) {
-                        setDNSHistorySource(activeSource.id);
-                    }
-                }, 50);
+                setTimeout(buildHistoryDom, 50);
             });
+            setTimeout(buildHistoryDom, 500);
         }
 
         async function checkDNSHistory() {
             const input = document.getElementById('dnsHistoryInput');
             const domain = input ? input.value.trim() : '';
-            if (!domain) { alert('Vui lòng nhập tên miền'); return; }
+            if (!domain) { setMessage('dnsHistoryMessage', 'error', 'Vui lòng nhập tên miền'); return; }
+            const _fmtErr = validateDomainFormat(domain);
+            if (_fmtErr) { setMessage('dnsHistoryMessage', 'error', _fmtErr); return; }
+            clearMessage('dnsHistoryMessage');
 
             const ctrl = __takeover('dnshistory');
             __setBusy('checkHistoryBtn', true);
             document.getElementById('dnsHistoryLoading').classList.add('show');
             document.getElementById('dnsHistoryResults').classList.remove('show');
+            // E7: tiến độ theo thời gian (không chỉ spinner) — query 8 nguồn
+            // song song, nguồn chậm nhất (~12s timeout) quyết định thời gian.
+            const _histStart = Date.now();
+            const _histNote = document.querySelector('#dnsHistoryLoading .dns-loading-note');
+            const _histOrigNote = _histNote ? _histNote.textContent : '';
+            const _histTimer = setInterval(() => {
+                if (_histNote) _histNote.textContent = 'Đang truy vấn 8 nguồn DNS miễn phí... (đã chờ ' + Math.floor((Date.now() - _histStart) / 1000) + 's)';
+            }, 1000);
 
             try {
-                const response = await fetch('/api/check-dns-history', {
+                const response = await apiFetch('/api/check-dns-history', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ domain: domain }),
@@ -1256,14 +1459,16 @@
                 });
                 const data = await response.json();
                 if (data.error) {
-                    alert('Lỗi: ' + data.error);
+                    setMessage('dnsHistoryMessage', 'error', 'Lỗi: ' + apiErrorMessage(data));
                     return;
                 }
                 renderDNSHistoryResults(data);
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
-                alert('Lỗi kết nối: ' + err.message);
+                setMessage('dnsHistoryMessage', 'error', 'Lỗi kết nối: ' + err.message);
             } finally {
+                clearInterval(_histTimer);
+                if (_histNote) _histNote.textContent = _histOrigNote;
                 __settle('dnshistory', ctrl, () => {
                     document.getElementById('dnsHistoryLoading').classList.remove('show');
                     __setBusy('checkHistoryBtn', false);
@@ -1271,17 +1476,17 @@
             }
         }
 
-        function clearCache() { fetch('/api/clear-cache', { method: 'POST' }).then(() => alert('✓ Cache đã được xóa')).catch(err => alert('Lỗi: ' + err.message)); }
+        function clearCache() { apiFetch('/api/clear-cache', { method: 'POST' }).then(() => setMessage('dnsMessage', 'info', 'Cache đã được xóa')).catch(err => setMessage('dnsMessage', 'error', 'Lỗi: ' + err.message)); }
 
         // WHOIS integration: call backend /api/whois and render fields similar to whois_lookup.py --json
         async function checkWhois(domain) {
             domain = (domain || document.getElementById('domainInput').value.trim()).trim();
-            if (!domain) { alert('Vui lòng nhập tên miền'); return; }
+            if (!domain) { setMessage('dnsMessage', 'error', 'Vui lòng nhập tên miền'); return; }
             const ctrl = __takeover('whois');
             var panel = document.getElementById('whoisPanel');
             panel.innerHTML = '<div class="result-box message-info">Đang lấy WHOIS…</div>';
             try {
-                var resp = await fetch('/api/whois', {
+                var resp = await apiFetch('/api/whois', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ domain: domain, include_html: false }),
@@ -1289,7 +1494,7 @@
                 });
                 var data = await resp.json();
                 if (data.error) {
-                    panel.innerHTML = '<div class="message message-error">Lỗi WHOIS: ' + escapeHtml(data.error) + '</div>';
+                    panel.innerHTML = '<div class="message message-error">Lỗi WHOIS: ' + escapeHtml(apiErrorMessage(data)) + '</div>';
                     return;
                 }
                 renderWhois(data);
@@ -1328,6 +1533,10 @@
                     ? 'Nguồn WHOIS yêu cầu xác minh trình duyệt nên backend không thể lấy dữ liệu tự động.'
                     : 'Không lấy được dữ liệu đăng ký từ nguồn hiện tại.';
                 html += '<div style="margin-top:14px; padding:12px 14px; border-radius:12px; background:#fffbeb; color:#92400e; border:1px solid #fde68a;"><strong>WHOIS:</strong> ' + whoisNotice + ' Kết quả DNS phía trên vẫn hợp lệ.</div>';
+            }
+            // Ghi chú khi kết quả WHOIS chỉ gồm một phần (hết ngân sách 20s).
+            if (data.note) {
+                html += '<div style="margin-top:14px; padding:12px 14px; border-radius:12px; background:#fffbeb; color:#92400e; border:1px solid #fde68a;"><strong>WHOIS:</strong> ' + escapeHtml(data.note) + '</div>';
             }
             html += '</div></div>';
             panel.innerHTML = html;
@@ -1609,16 +1818,16 @@
                     }
 
                     await ensureForge();
-                    if (!window.forge) { showSSLMessage('❌ Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
+                    if (!window.forge) { showSSLMessage('Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
                     const parsed = parseSslPasteContent(rawValue);
                     if (parsed.valid) {
                         applySslBundleParts({ cert: parsed.certPem, bundle: parsed.caBundlePem, all: parsed.allPem }, { privateKey: parsed.privateKeyPem, domain: 'ssl-paste-bundle' });
                         renderSslPasteSummary(parsed.summary);
-                        showSSLMessage('✅ Đã nhận diện Private Key, Certificate và CA Bundle.', 'success');
+                        showSSLMessage('Đã nhận diện Private Key, Certificate và CA Bundle.', 'success');
                     } else {
                         clearParsedSslBundleState();
                         renderSslPasteSummary([{ label: parsed.errors[0] || 'Chưa sẵn sàng', state: 'error' }]);
-                        showSSLMessage('❌ ' + parsed.errors[0], 'error');
+                        showSSLMessage(parsed.errors[0], 'error');
                     }
                 }, 500);
             });
@@ -1673,7 +1882,8 @@
                 sslMessageTimer = null;
             }
             if (!sslMessage) return;
-            sslMessage.innerHTML = msg ? '<div class="message-' + type + '">' + msg + '</div>' : '';
+            // msg có thể chứa tên file/lỗi từ server — luôn escape (P3-9).
+            sslMessage.innerHTML = msg ? '<div class="message-' + type + '">' + escapeHtml(msg) + '</div>' : '';
             if (type !== 'info' && msg) {
                 sslMessageTimer = setTimeout(() => {
                     sslMessage.innerHTML = '';
@@ -1689,7 +1899,7 @@
         async function handleFile(file) {
             if (!file.name.endsWith('.zip')) { showSSLMessage('Vui lòng chọn file ZIP!', 'error'); return; }
             if (file.size > SSL_MAX_ZIP_BYTES) {
-                showSSLMessage(`❌ File ZIP quá lớn (${(file.size / 1048576).toFixed(1)}MB, tối đa 20MB).`, 'error');
+                showSSLMessage(`File ZIP quá lớn (${(file.size / 1048576).toFixed(1)}MB, tối đa 20MB).`, 'error');
                 return;
             }
 
@@ -1701,7 +1911,7 @@
 
             await ensureJszip();
             await ensureForge();
-            if (!window.JSZip) { showSSLMessage('❌ Không tải được thư viện đọc ZIP, vui lòng thử lại sau!', 'error'); return; }
+            if (!window.JSZip) { showSSLMessage('Không tải được thư viện đọc ZIP, vui lòng thử lại sau!', 'error'); return; }
 
             try {
                 const zip = await JSZip.loadAsync(file);
@@ -1714,7 +1924,7 @@
                     if (fileObj.dir) continue;
                     entryCount += 1;
                     if (entryCount > SSL_MAX_FILES) {
-                        showSSLMessage(`❌ ZIP có quá ${SSL_MAX_FILES} file, hãy thu gọn trước khi upload.`, 'error');
+                        showSSLMessage(`ZIP có quá ${SSL_MAX_FILES} file, hãy thu gọn trước khi upload.`, 'error');
                         return;
                     }
                     const content = await fileObj.async('string');
@@ -1732,14 +1942,14 @@
                         { label: 'Certificate bundle ready', state: 'success' }
                     ]);
                     sslResultArea.classList.add('show');
-                    showSSLMessage('✅ Xử lý thành công! Tìm thấy ' + (bundleParts.all.match(/BEGIN CERTIFICATE/g) || []).length + ' certificates.', 'success');
+                    showSSLMessage('Xử lý thành công! Tìm thấy ' + (bundleParts.all.match(/BEGIN CERTIFICATE/g) || []).length + ' certificates.', 'success');
                 } else {
                     clearParsedSslBundleState();
-                    showSSLMessage('❌ Không tìm thấy file certificate hợp lệ!', 'error');
+                    showSSLMessage('Không tìm thấy file certificate hợp lệ!', 'error');
                 }
             } catch (error) {
                 clearParsedSslBundleState();
-                showSSLMessage('❌ Lỗi khi xử lý file: ' + error.message, 'error');
+                showSSLMessage('Lỗi khi xử lý file: ' + error.message, 'error');
             }
         }
 
@@ -1756,7 +1966,7 @@
             showSSLMessage('Đang đọc thư mục...', 'info');
 
             await ensureForge();
-            if (!window.forge) { showSSLMessage('❌ Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
+            if (!window.forge) { showSSLMessage('Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
 
             try {
                 const { files, originalFiles } = await readFilesFromFileList(fileList);
@@ -1773,14 +1983,14 @@
                         { label: 'Certificate bundle ready', state: 'success' }
                     ]);
                     sslResultArea.classList.add('show');
-                    showSSLMessage('✅ Đã đọc thư mục thành công! Tìm thấy ' + (bundleParts.all.match(/BEGIN CERTIFICATE/g) || []).length + ' certificates.', 'success');
+                    showSSLMessage('Đã đọc thư mục thành công! Tìm thấy ' + (bundleParts.all.match(/BEGIN CERTIFICATE/g) || []).length + ' certificates.', 'success');
                 } else {
                     clearParsedSslBundleState();
-                    showSSLMessage('❌ Không tìm thấy file certificate hợp lệ trong thư mục!', 'error');
+                    showSSLMessage('Không tìm thấy file certificate hợp lệ trong thư mục!', 'error');
                 }
             } catch (error) {
                 clearParsedSslBundleState();
-                showSSLMessage('❌ Lỗi khi đọc thư mục: ' + error.message, 'error');
+                showSSLMessage('Lỗi khi đọc thư mục: ' + error.message, 'error');
             }
         }
 
@@ -1790,12 +2000,44 @@
         let sslQuickBaseDir = '';
         let sslQuickLoading = false;
 
+        // S1 (01/12): cache kết quả kiểm tra "có file để chọn không" để ẩn nút
+        // "Hiển thị SSL" khi thư mục mặc định trống/không tồn tại. Lỗi mạng
+        // thì giữ nút (fail-open) để khỏi ẩn oan.
+        let sslQuickAvailCache = { kind: '', hasItems: true, at: 0 };
+        const SSL_QUICK_AVAIL_TTL_MS = 30000;
+
         function updateSslQuickFloat() {
             const floatEl = document.getElementById('sslQuickFloat');
             if (!floatEl) return;
             const sslTabActive = document.getElementById('tab-ssl') && document.getElementById('tab-ssl').classList.contains('active');
             const shouldShow = !!sslTabActive && (inputMode === 'zip' || inputMode === 'folder');
             floatEl.classList.toggle('is-hidden', !shouldShow);
+            if (shouldShow) refreshSslQuickAvailability();
+        }
+
+        function applySslQuickAvailability() {
+            const floatEl = document.getElementById('sslQuickFloat');
+            if (!floatEl) return;
+            const sslTabActive = document.getElementById('tab-ssl') && document.getElementById('tab-ssl').classList.contains('active');
+            const baseShow = !!sslTabActive && (inputMode === 'zip' || inputMode === 'folder');
+            floatEl.classList.toggle('is-hidden', !(baseShow && sslQuickAvailCache.hasItems));
+        }
+
+        async function refreshSslQuickAvailability() {
+            const kind = inputMode === 'folder' ? 'folder' : 'zip';
+            const now = Date.now();
+            if (sslQuickAvailCache.kind === kind && now - sslQuickAvailCache.at < SSL_QUICK_AVAIL_TTL_MS) {
+                applySslQuickAvailability();
+                return;
+            }
+            try {
+                const resp = await apiFetch('/api/ssl-quick-list?kind=' + encodeURIComponent(kind), { headers: { 'Accept': 'application/json' } });
+                const data = await resp.json();
+                sslQuickAvailCache = { kind: kind, hasItems: Array.isArray(data.items) && data.items.length > 0, at: Date.now() };
+            } catch (e) {
+                sslQuickAvailCache = { kind: kind, hasItems: true, at: Date.now() };
+            }
+            applySslQuickAvailability();
         }
 
         function openSslQuickPopupByMode() {
@@ -1834,23 +2076,41 @@
             document.body.classList.remove('no-scroll');
         }
 
+        // S1 (01/12): lối thoát khi thư mục mặc định không tồn tại — đóng popup
+        // rồi mở picker có sẵn của tab (file ZIP ở chế độ zip, thư mục ở chế
+        // độ folder) để user chọn file/thư mục khác trên máy mình.
+        function sslQuickChooseOther() {
+            closeSslQuickPopup();
+            const picker = document.getElementById(sslQuickKind === 'folder' ? 'folderInput' : 'fileInput');
+            if (picker) picker.click();
+        }
+
         async function loadSslQuickList() {
             const subtitle = document.getElementById('sslQuickSubtitle');
             const list = document.getElementById('sslQuickList');
             sslQuickLoading = true;
             try {
-                const resp = await fetch('/api/ssl-quick-list?kind=' + encodeURIComponent(sslQuickKind), { headers: { 'Accept': 'application/json' } });
+                const resp = await apiFetch('/api/ssl-quick-list?kind=' + encodeURIComponent(sslQuickKind), { headers: { 'Accept': 'application/json' } });
                 const data = await resp.json();
                 sslQuickItems = Array.isArray(data.items) ? data.items : [];
                 sslQuickBaseDir = data.base_dir || '';
                 if (data.error) {
-                    if (list) list.innerHTML = '<div class="ssl-quick-error">❌ ' + escapeSslQuickHtml(data.error) + '</div>';
+                    // S1 (01/12): thư mục mặc định không tồn tại thì popup cũ chỉ
+                    // có 1 dòng đỏ, không lối thoát — thêm nút "Chọn thư mục khác"
+                    // (mở picker có sẵn của tab: file ZIP / thư mục trên máy user).
+                    const errText = apiErrorMessage(data);
+                    let errHtml = '<div class="ssl-quick-error">' + escapeSslQuickHtml(errText) + '</div>';
+                    if (errText.indexOf('không tồn tại') !== -1) {
+                        errHtml += '<div class="ssl-quick-empty" style="margin-top:10px;">Thư mục mặc định chưa có trên máy này. Bạn vẫn có thể chọn file ZIP hoặc thư mục SSL khác ngay từ máy của mình.</div>'
+                            + '<button type="button" class="btn btn-primary" style="margin-top:10px; width:100%;" onclick="sslQuickChooseOther()">Chọn thư mục khác</button>';
+                    }
+                    if (list) list.innerHTML = errHtml;
                     if (subtitle) subtitle.textContent = sslQuickBaseDir || '';
                     return;
                 }
                 renderSslQuickList();
             } catch (error) {
-                if (list) list.innerHTML = '<div class="ssl-quick-error">❌ Không tải được danh sách: ' + escapeSslQuickHtml(error.message || error) + '</div>';
+                if (list) list.innerHTML = '<div class="ssl-quick-error">Không tải được danh sách: ' + escapeSslQuickHtml(error.message || error) + '</div>';
             } finally {
                 sslQuickLoading = false;
             }
@@ -1884,7 +2144,7 @@
                     : escapeSslQuickHtml([(item.file_count != null ? item.file_count + ' files' : ''), item.mtime_str].filter(Boolean).join(' • '));
                 const safePath = escapeSslQuickHtml(item.path).replace(/'/g, '&#39;');
                 return '<button type="button" class="ssl-quick-item" data-path="' + safePath + '">'
-                    + '<span><span class="ssl-quick-item-name">' + (sslQuickKind === 'zip' ? '📦 ' : '📁 ') + name + '</span>'
+                    + '<span><span class="ssl-quick-item-name">' + name + '</span>'
                     + (meta ? '<div class="ssl-quick-item-meta">' + meta + '</div>' : '')
                     + '</span><span class="ssl-quick-item-go">Mở →</span></button>';
             }).join('') + (filtered.length > visible.length
@@ -1919,14 +2179,14 @@
             showSSLMessage('Đang mở file ZIP từ ~/Downloads...', 'info');
             await ensureJszip();
             await ensureForge();
-            if (!window.JSZip) { showSSLMessage('❌ Không tải được thư viện đọc ZIP, vui lòng thử lại sau!', 'error'); return; }
-            if (!window.forge) { showSSLMessage('❌ Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
-            const resp = await fetch('/api/ssl-quick-zip?path=' + encodeURIComponent(targetPath));
+            if (!window.JSZip) { showSSLMessage('Không tải được thư viện đọc ZIP, vui lòng thử lại sau!', 'error'); return; }
+            if (!window.forge) { showSSLMessage('Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
+            const resp = await apiFetch('/api/ssl-quick-zip?path=' + encodeURIComponent(targetPath));
             if (!resp.ok) {
                 let message = 'HTTP ' + resp.status;
-                try { const errJson = await resp.json(); if (errJson && errJson.error) message = errJson.error; } catch (e) {}
+                try { const errJson = await resp.json(); if (errJson && errJson.error) message = apiErrorMessage(errJson, message); } catch (e) {}
                 clearParsedSslBundleState();
-                showSSLMessage('❌ ' + message, 'error');
+                showSSLMessage(message, 'error');
                 return;
             }
             const blob = await resp.blob();
@@ -1943,12 +2203,12 @@
             if (additional) additional.innerHTML = '';
             showSSLMessage('Đang mở thư mục từ ~/Desktop/ssl...', 'info');
             await ensureForge();
-            if (!window.forge) { showSSLMessage('❌ Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
-            const resp = await fetch('/api/ssl-quick-folder?path=' + encodeURIComponent(targetPath));
+            if (!window.forge) { showSSLMessage('Không tải được thư viện xử lý chứng chỉ, vui lòng thử lại sau!', 'error'); return; }
+            const resp = await apiFetch('/api/ssl-quick-folder?path=' + encodeURIComponent(targetPath));
             const data = await resp.json();
             if (!resp.ok || data.error) {
                 clearParsedSslBundleState();
-                showSSLMessage('❌ ' + (data.error || ('HTTP ' + resp.status)), 'error');
+                showSSLMessage(apiErrorMessage(data, 'HTTP ' + resp.status), 'error');
                 return;
             }
             const serverFiles = data.files || {};
@@ -1973,10 +2233,10 @@
                     { label: 'Certificate bundle ready', state: 'success' }
                 ]);
                 sslResultArea.classList.add('show');
-                showSSLMessage('✅ Đã mở "' + folderName + '"! Tìm thấy ' + (bundleParts.all.match(/BEGIN CERTIFICATE/g) || []).length + ' certificates.', 'success');
+                showSSLMessage('Đã mở "' + folderName + '"! Tìm thấy ' + (bundleParts.all.match(/BEGIN CERTIFICATE/g) || []).length + ' certificates.', 'success');
             } else {
                 clearParsedSslBundleState();
-                showSSLMessage('❌ Không tìm thấy file certificate hợp lệ trong thư mục!', 'error');
+                showSSLMessage('Không tìm thấy file certificate hợp lệ trong thư mục!', 'error');
             }
         }
 
@@ -2239,14 +2499,14 @@
                 .replace(/\r/g, '\n')
                 .trim();
             if (!value) {
-                showSSLMessage('❌ Không có dữ liệu để copy!', 'error');
+                showSSLMessage('Không có dữ liệu để copy!', 'error');
                 return;
             }
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(value).then(() => {
-                    showSSLMessage(successMessage || '✅ Đã copy vào clipboard!', 'success');
+                    showSSLMessage(successMessage || 'Đã copy vào clipboard!', 'success');
                 }).catch(() => {
-                    showSSLMessage('❌ Không thể copy dữ liệu!', 'error');
+                    showSSLMessage('Không thể copy dữ liệu!', 'error');
                 });
                 return;
             }
@@ -2259,9 +2519,9 @@
             textarea.select();
             try {
                 document.execCommand('copy');
-                showSSLMessage(successMessage || '✅ Đã copy vào clipboard!', 'success');
+                showSSLMessage(successMessage || 'Đã copy vào clipboard!', 'success');
             } catch (err) {
-                showSSLMessage('❌ Không thể copy dữ liệu!', 'error');
+                showSSLMessage('Không thể copy dữ liệu!', 'error');
             } finally {
                 document.body.removeChild(textarea);
             }
@@ -2270,11 +2530,11 @@
         function copySslBundlePart(part) {
             const parts = window.sslBundleParts || { cert: '', bundle: '', all: '' };
             if (part === 'cert') {
-                copyTextToClipboard(parts.cert, '✅ Đã copy Certificate!');
+                copyTextToClipboard(parts.cert, 'Đã copy Certificate!');
             } else if (part === 'bundle') {
-                copyTextToClipboard(parts.bundle, '✅ Đã copy CA Bundle!');
+                copyTextToClipboard(parts.bundle, 'Đã copy CA Bundle!');
             } else {
-                copyTextToClipboard(parts.all, '✅ Đã copy Cert + CA Bundle!');
+                copyTextToClipboard(parts.all, 'Đã copy Cert + CA Bundle!');
             }
         }
 
@@ -2313,30 +2573,32 @@
                 const privateKeyPublicKeyPem = forge.pki.publicKeyToPem(forge.pki.setRsaPublicKey(privateKey.n, privateKey.e));
                 return certPublicKeyPem === privateKeyPublicKeyPem;
             } catch (error) {
-                showSSLMessage('❌ Lỗi khi kiểm tra key: ' + error.message, 'error');
+                showSSLMessage('Lỗi khi kiểm tra key: ' + error.message, 'error');
                 return false;
             }
         }
 
         async function generatePemAndPfx() {
             const privateKey = privateKeyInput.value.trim();
-            if (!privateKey || !currentBundle) { showSSLMessage('❌ Vui lòng nhập private key!', 'error'); return; }
+            if (!privateKey || !currentBundle) { showSSLMessage('Vui lòng nhập private key!', 'error'); return; }
             await ensureForge();
             await ensureJszip();
-            if (!window.forge || !window.JSZip) { showSSLMessage('❌ Không tải được thư viện xử lý, vui lòng thử lại sau!', 'error'); return; }
+            if (!window.forge || !window.JSZip) { showSSLMessage('Không tải được thư viện xử lý, vui lòng thử lại sau!', 'error'); return; }
 
-            showSSLMessage('🔧 Đang kiểm tra private key...', 'info');
+            showSSLMessage('Đang kiểm tra private key...', 'info');
             generateBtn.disabled = true;
 
             try {
                 const isMatch = await verifyKeyAndCert(privateKey, currentBundle);
-                if (!isMatch) { showSSLMessage('❌ Private key KHÔNG KHỚP với certificate!', 'error'); generateBtn.disabled = false; return; }
+                if (!isMatch) { showSSLMessage('Private key KHÔNG KHỚP với certificate!', 'error'); generateBtn.disabled = false; return; }
                 
-                showSSLMessage('✅ Key khớp! Đang tạo files...', 'success');
+                showSSLMessage('Key khớp! Đang tạo files...', 'success');
                 await new Promise(r => setTimeout(r, 300));
 
                 const pemContent = currentBundle + '\n' + privateKey;
-                const pfxBuffer = await createPFX(privateKey, currentBundle, '123456');
+                // Mật khẩu PFX mặc định 123456 (user yêu cầu 30/11: tab Bundle giữ nguyên như cũ).
+                const pfxPassword = '123456';
+                const pfxBuffer = await createPFX(privateKey, currentBundle, pfxPassword);
                 
                 const zip = new JSZip();
                 const domainName = currentDomain.replace(/\.zip$/i, '');
@@ -2349,10 +2611,10 @@
                 zip.file(domainName + '.pfx', pfxBuffer);
                 
                 const zipBlob = await zip.generateAsync({type: 'blob'});
-                displayResults(pemContent, pfxBuffer, zipBlob, domainName + '-package.zip');
-                showSSLMessage('✅ Hoàn thành! Đã tạo PEM, PFX và ZIP.', 'success');
+                displayResults(pemContent, pfxBuffer, zipBlob, domainName + '-package.zip', pfxPassword);
+                showSSLMessage('Hoàn thành! Đã tạo PEM, PFX và ZIP.', 'success');
             } catch (error) {
-                showSSLMessage('❌ Lỗi: ' + error.message, 'error');
+                showSSLMessage('Lỗi: ' + error.message, 'error');
             } finally {
                 generateBtn.disabled = false;
             }
@@ -2372,7 +2634,8 @@
             return uint8Array;
         }
 
-        function displayResults(pemContent, pfxBuffer, zipBlob, zipFilename) {
+        function displayResults(pemContent, pfxBuffer, zipBlob, zipFilename, pfxPassword) {
+            const pfxPass = pfxPassword || '123456';
             const certMatches = currentBundle.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
             const domainCert = certMatches[0] || '';
             const caBundle = certMatches.slice(1).join('\n') || '';
@@ -2385,19 +2648,19 @@
             // (PEM có thể chứa </textarea> hoặc dấu nháy làm hỏng template cũ)
             document.getElementById('additionalResults').innerHTML = `
                 <div class="result-box" style="background: #fef3c7;">
-                    <h3>📋 Thông tin Cert (Copy)<div class="btn-group"><button class="btn btn-success" onclick="copySslCopyFormat()">📋 Copy</button></div></h3>
+                    <h3>Thông tin Cert (Copy)<div class="btn-group"><button class="btn btn-success" onclick="copySslCopyFormat()">Copy</button></div></h3>
                     <textarea readonly style="min-height: 180px;" id="sslCopyFormatArea"></textarea>
                 </div>
                 <div class="result-box">
-                    <h3>📄 PEM File<div class="btn-group"><button class="btn btn-info" onclick="downloadFile('pem')">⬇️ Download</button></div></h3>
+                    <h3>PEM File<div class="btn-group"><button class="btn btn-info" onclick="downloadFile('pem')">Download</button></div></h3>
                     <textarea readonly style="min-height: 100px;" id="sslPemPreviewArea"></textarea>
                 </div>
                 <div class="result-box">
-                    <h3>🔐 PFX File (Password: 123456)<div class="btn-group"><button class="btn btn-info" onclick="downloadFile('pfx')">⬇️ Download</button></div></h3>
-                    <p style="color: #64748b;">File PFX đã tạo với password: <strong>123456</strong></p>
+                    <h3>PFX File (Password: ${escapeHtml(pfxPass)})<div class="btn-group"><button class="btn btn-info" onclick="downloadFile('pfx')">Download</button></div></h3>
+                    <p style="color: #64748b;">Mật khẩu PFX: <strong>${escapeHtml(pfxPass)}</strong> (mật khẩu mặc định).</p>
                 </div>
                 <div class="result-box" style="background: #dcfce7;">
-                    <h3>📦 Complete Package<div class="btn-group"><button class="btn btn-success" onclick="downloadFile('zip')">⬇️ Download ZIP</button></div></h3>
+                    <h3>Complete Package<div class="btn-group"><button class="btn btn-success" onclick="downloadFile('zip')">Download ZIP</button></div></h3>
                     <p style="color: #64748b;">Chứa: private.key, .pem, .crt, .pfx</p>
                 </div>`;
             document.getElementById('sslCopyFormatArea').value = copyFormat;
@@ -2405,7 +2668,7 @@
         }
 
         function copySslCopyFormat() {
-            copyTextToClipboard(window.sslFiles && window.sslFiles.copy, '✅ Copied!');
+            copyTextToClipboard(window.sslFiles && window.sslFiles.copy, 'Copied!');
         }
 
         function downloadFile(type) {
@@ -2479,7 +2742,7 @@
                     }
                     if (!certVal || !keyVal) {
                         matchResult.className = 'match-result pending';
-                        matchResult.innerHTML = '⚠️ Vui lòng nhập cả Certificate và Private Key';
+                        matchResult.innerHTML = 'Vui lòng nhập cả Certificate và Private Key';
                         return;
                     }
                     checkCertKeyMatch();
@@ -2524,10 +2787,19 @@
             
             if (!certPem || !keyPem) {
                 resultDiv.className = 'match-result pending';
-                resultDiv.innerHTML = '⚠️ Vui lòng nhập cả Certificate và Private Key';
+                resultDiv.innerHTML = 'Vui lòng nhập cả Certificate và Private Key';
                 return;
             }
-            
+
+            // L2 (01/12/2026): thư viện thiếu thì chưa hề so sánh — báo
+            // pending + rõ nguyên nhân, KHÔNG dùng class no-match (trông
+            // như cert/key không khớp trong khi chưa so sánh gì).
+            if (!window.forge) {
+                resultDiv.className = 'match-result pending';
+                resultDiv.innerHTML = 'Không tải được thư viện xử lý chứng chỉ, chưa thể so sánh. Kiểm tra mạng rồi thử lại.';
+                return;
+            }
+
             try {
                 // Parse certificate
                 const cert = forge.pki.certificateFromPem(certPem);
@@ -2539,7 +2811,7 @@
                     privateKey = forge.pki.privateKeyFromPem(keyPem);
                 } catch (e) {
                     resultDiv.className = 'match-result no-match';
-                    resultDiv.innerHTML = '❌ Không thể parse Private Key. Kiểm tra định dạng PEM.';
+                    resultDiv.innerHTML = 'Không thể parse Private Key. Kiểm tra định dạng PEM.';
                     return;
                 }
                 
@@ -2552,86 +2824,43 @@
                 
                 if (certModulus === keyModulus) {
                     resultDiv.className = 'match-result match';
-                    resultDiv.innerHTML = '✅ MATCH! Certificate và Private Key KHỚP nhau.';
+                    resultDiv.innerHTML = 'MATCH! Certificate và Private Key KHỚP nhau.';
                 } else {
                     resultDiv.className = 'match-result no-match';
-                    resultDiv.innerHTML = '❌ KHÔNG KHỚP! Certificate và Private Key không cùng cặp.';
+                    resultDiv.innerHTML = 'KHÔNG KHỚP! Certificate và Private Key không cùng cặp.';
                 }
             } catch (e) {
+                // L2: thư viện thiếu / cert ECDSA (forge không đọc được khóa
+                // EC) đều là "chưa hề so sánh" — không báo no-match.
+                if (!window.forge) {
+                    resultDiv.className = 'match-result pending';
+                    resultDiv.innerHTML = 'Không tải được thư viện xử lý chứng chỉ, chưa thể so sánh. Kiểm tra mạng rồi thử lại.';
+                    return;
+                }
+                if (/OID is not RSA/i.test(String(e.message || e))) {
+                    resultDiv.className = 'match-result pending';
+                    resultDiv.innerHTML = 'Chứng chỉ dùng khóa ECDSA, Match Checker hiện chỉ hỗ trợ khóa RSA.';
+                    return;
+                }
                 resultDiv.className = 'match-result no-match';
-                resultDiv.innerHTML = '❌ Lỗi: ' + e.message;
+                resultDiv.innerHTML = 'Lỗi: ' + escapeHtml(e.message);
             }
         }
         
-        async function decodeCertificate() {
-            await ensureForge();
-            const certPem = document.getElementById('decodeCertInput').value.trim();
-            const resultDiv = document.getElementById('certDecodeResult');
-            
-            if (!certPem) {
-                resultDiv.innerHTML = '<div class="message message-error">Vui lòng nhập Certificate PEM</div>';
-                return;
-            }
-            
-            try {
-                const cert = forge.pki.certificateFromPem(certPem);
-                
-                // Extract subject info
-                const subject = cert.subject.attributes.reduce((obj, attr) => {
-                    obj[attr.shortName || attr.name] = attr.value;
-                    return obj;
-                }, {});
-                
-                // Extract issuer info  
-                const issuer = cert.issuer.attributes.reduce((obj, attr) => {
-                    obj[attr.shortName || attr.name] = attr.value;
-                    return obj;
-                }, {});
-                
-                // Escape mọi giá trị parse từ cert trước khi nối vào HTML (cert lạ có thể chứa mã độc)
-                for (const bag of [subject, issuer]) {
-                    for (const key of Object.keys(bag)) bag[key] = escapeHtml(bag[key]);
-                }
-                
-                // Get SAN (Subject Alternative Names)
-                let sans = [];
-                const sanExt = cert.extensions.find(ext => ext.name === 'subjectAltName');
-                if (sanExt && sanExt.altNames) {
-                    sans = sanExt.altNames.filter(n => n.type === 2).map(n => escapeHtml(n.value));
-                }
-                
-                // Calculate days remaining
-                const now = new Date();
-                const notAfter = cert.validity.notAfter;
-                const daysRemaining = Math.floor((notAfter - now) / (1000 * 60 * 60 * 24));
-                let daysClass = 'success';
-                if (daysRemaining < 0) daysClass = 'error';
-                else if (daysRemaining < 30) daysClass = 'warning';
-                
-                // Serial number
-                const serialNumber = cert.serialNumber.match(/.{2}/g).join(':').toUpperCase();
-                
-                // Signature algorithm
-                const sigAlg = cert.signatureOid;
-                const sigAlgName = {
-                    '1.2.840.113549.1.1.11': 'SHA256withRSA',
-                    '1.2.840.113549.1.1.12': 'SHA384withRSA',
-                    '1.2.840.113549.1.1.13': 'SHA512withRSA',
-                    '1.2.840.113549.1.1.5': 'SHA1withRSA',
-                    '1.2.840.10045.4.3.2': 'ECDSA-SHA256',
-                    '1.2.840.10045.4.3.3': 'ECDSA-SHA384'
-                }[sigAlg] || escapeHtml(String(sigAlg ?? ''));
-                
-                // Key info
-                let keyInfo = 'Unknown';
-                if (cert.publicKey.n) {
-                    const keyBits = cert.publicKey.n.bitLength();
-                    keyInfo = `RSA ${keyBits} bits`;
-                } else if (cert.publicKey.curve) {
-                    keyInfo = escapeHtml(`ECDSA ${cert.publicKey.curve}`);
-                }
-                
-                resultDiv.innerHTML = `
+        // N1 (01/12/2026): render chung cho cả 2 đường decode (API server
+        // đọc được ECDSA + forge client fallback). Caller truyền giá trị
+        // THÔ, mọi giá trị escape ở đây trước khi nối vào HTML.
+        function renderCertDecodeResult(d) {
+            const subject = {};
+            const issuer = {};
+            for (const k of Object.keys(d.subject || {})) subject[k] = escapeHtml(String(d.subject[k]));
+            for (const k of Object.keys(d.issuer || {})) issuer[k] = escapeHtml(String(d.issuer[k]));
+            const sans = (d.sans || []).map(v => escapeHtml(String(v)));
+            const daysRemaining = d.daysRemaining;
+            let daysClass = 'success';
+            if (daysRemaining < 0) daysClass = 'error';
+            else if (daysRemaining < 30) daysClass = 'warning';
+            return `
                     <div class="decode-info-grid">
                         <div class="decode-info-item full">
                             <div class="label">Common Name (CN)</div>
@@ -2647,11 +2876,11 @@
                         </div>
                         <div class="decode-info-item">
                             <div class="label">Valid From</div>
-                            <div class="value">${cert.validity.notBefore.toISOString().split('T')[0]}</div>
+                            <div class="value">${escapeHtml(String(d.notBefore))}</div>
                         </div>
                         <div class="decode-info-item">
                             <div class="label">Valid To</div>
-                            <div class="value">${cert.validity.notAfter.toISOString().split('T')[0]}</div>
+                            <div class="value">${escapeHtml(String(d.notAfter))}</div>
                         </div>
                         <div class="decode-info-item">
                             <div class="label">Days Remaining</div>
@@ -2659,7 +2888,7 @@
                         </div>
                         <div class="decode-info-item">
                             <div class="label">Key Type</div>
-                            <div class="value">${keyInfo}</div>
+                            <div class="value">${escapeHtml(String(d.keyInfo || 'Unknown'))}</div>
                         </div>
                         <div class="decode-info-item full">
                             <div class="label">Issuer</div>
@@ -2671,20 +2900,141 @@
                         </div>
                         <div class="decode-info-item full">
                             <div class="label">Serial Number</div>
-                            <div class="value mono">${serialNumber}</div>
+                            <div class="value mono">${escapeHtml(String(d.serialNumber || ''))}</div>
                         </div>
                         <div class="decode-info-item">
                             <div class="label">Signature Algorithm</div>
-                            <div class="value">${sigAlgName}</div>
+                            <div class="value">${escapeHtml(String(d.sigAlgName || ''))}</div>
                         </div>
                         <div class="decode-info-item">
                             <div class="label">Version</div>
-                            <div class="value">V${cert.version + 1}</div>
+                            <div class="value">V${d.version}</div>
                         </div>
                     </div>
                 `;
+        }
+
+        async function decodeCertificate() {
+            const certPem = document.getElementById('decodeCertInput').value.trim();
+            const resultDiv = document.getElementById('certDecodeResult');
+
+            if (!certPem) {
+                resultDiv.innerHTML = '<div class="message message-error">Vui lòng nhập Certificate PEM</div>';
+                return;
+            }
+
+            // N1 (01/12/2026): decode phía server trước — Python
+            // cryptography đọc được ECDSA/Ed25519, forge 0.10.0 thì không
+            // (lỗi "OID is not RSA"). Chỉ fallback sang forge khi server
+            // không với tới được (mất mạng / server lỗi).
+            try {
+                const resp = await apiFetch('/api/decode-cert', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pem: certPem })
+                }, false);
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (data && !data.error) {
+                        resultDiv.innerHTML = renderCertDecodeResult({
+                            subject: data.subject || {},
+                            issuer: data.issuer || {},
+                            sans: data.sans || [],
+                            daysRemaining: data.days_remaining,
+                            notBefore: data.not_before,
+                            notAfter: data.not_after,
+                            serialNumber: data.serial || '',
+                            sigAlgName: data.signature_algorithm || '',
+                            keyInfo: data.key_type || 'Unknown',
+                            version: data.version
+                        });
+                        return;
+                    }
+                }
             } catch (e) {
-                resultDiv.innerHTML = `<div class="message message-error">❌ Lỗi parse Certificate: ${escapeHtml(e.message || e)}</div>`;
+                // Rớt xuống fallback forge bên dưới.
+            }
+
+            // Fallback client-side (forge) khi server không với tới được.
+            await ensureForge();
+            // L2 (01/12/2026): thư viện thiếu thì báo rõ là thiếu thư viện,
+            // không báo thành lỗi parse cert.
+            if (!window.forge) {
+                resultDiv.innerHTML = '<div class="message message-error">Không tải được thư viện xử lý chứng chỉ, kiểm tra mạng rồi thử lại.</div>';
+                return;
+            }
+
+            try {
+                const cert = forge.pki.certificateFromPem(certPem);
+
+                // Extract subject info
+                const subject = cert.subject.attributes.reduce((obj, attr) => {
+                    obj[attr.shortName || attr.name] = attr.value;
+                    return obj;
+                }, {});
+
+                // Extract issuer info
+                const issuer = cert.issuer.attributes.reduce((obj, attr) => {
+                    obj[attr.shortName || attr.name] = attr.value;
+                    return obj;
+                }, {});
+
+                // Get SAN (Subject Alternative Names)
+                let sans = [];
+                const sanExt = cert.extensions.find(ext => ext.name === 'subjectAltName');
+                if (sanExt && sanExt.altNames) {
+                    sans = sanExt.altNames.filter(n => n.type === 2).map(n => n.value);
+                }
+
+                // Calculate days remaining
+                const now = new Date();
+                const notAfter = cert.validity.notAfter;
+                const daysRemaining = Math.floor((notAfter - now) / (1000 * 60 * 60 * 24));
+
+                // Serial number
+                const serialNumber = cert.serialNumber.match(/.{2}/g).join(':').toUpperCase();
+
+                // Signature algorithm
+                const sigAlg = cert.signatureOid;
+                const sigAlgName = {
+                    '1.2.840.113549.1.1.11': 'SHA256withRSA',
+                    '1.2.840.113549.1.1.12': 'SHA384withRSA',
+                    '1.2.840.113549.1.1.13': 'SHA512withRSA',
+                    '1.2.840.113549.1.1.5': 'SHA1withRSA',
+                    '1.2.840.10045.4.3.2': 'ECDSA-SHA256',
+                    '1.2.840.10045.4.3.3': 'ECDSA-SHA384'
+                }[sigAlg] || String(sigAlg ?? '');
+
+                // Key info
+                let keyInfo = 'Unknown';
+                if (cert.publicKey.n) {
+                    const keyBits = cert.publicKey.n.bitLength();
+                    keyInfo = `RSA ${keyBits} bits`;
+                } else if (cert.publicKey.curve) {
+                    keyInfo = `ECDSA ${cert.publicKey.curve}`;
+                }
+
+                resultDiv.innerHTML = renderCertDecodeResult({
+                    subject,
+                    issuer,
+                    sans,
+                    daysRemaining,
+                    notBefore: cert.validity.notBefore.toISOString().split('T')[0],
+                    notAfter: cert.validity.notAfter.toISOString().split('T')[0],
+                    serialNumber,
+                    sigAlgName,
+                    keyInfo,
+                    version: cert.version + 1
+                });
+            } catch (e) {
+                const msg = String(e.message || e);
+                // N1: forge không đọc được khóa EC — báo rõ bằng tiếng Việt
+                // thay vì lỗi tiếng Anh thô của thư viện.
+                if (/OID is not RSA/i.test(msg)) {
+                    resultDiv.innerHTML = '<div class="message message-error">Chứng chỉ dùng khóa ECDSA, thư viện trình duyệt không đọc được. Kiểm tra mạng rồi thử lại để decode phía server.</div>';
+                } else {
+                    resultDiv.innerHTML = `<div class="message message-error">Lỗi parse Certificate: ${escapeHtml(msg)}</div>`;
+                }
             }
         }
         
@@ -2785,7 +3135,7 @@
                     </div>
                 `;
             } catch (e) {
-                resultDiv.innerHTML = `<div class="message message-error">❌ Lỗi parse CSR: ${escapeHtml(e.message || e)}</div>`;
+                resultDiv.innerHTML = `<div class="message message-error">Lỗi parse CSR: ${escapeHtml(e.message || e)}</div>`;
             }
         }
 
@@ -2793,7 +3143,7 @@
         // ========== Free SSL (ACME Providers) ==========
 
         // Safe fetch helper — trả về {ok, data, errorText}
-        async function freeSslFetch(url, body = null, method = 'POST', silent = false) {
+        async function freeSslFetch(url, body = null, method = 'POST', silent = false, allowPrompt = true) {
             const reqSummary = method + ' ' + url + (body && body.domain ? ` (domain: ${body.domain})` : '') + (body && body.session_id ? ` (sid: ${body.session_id.slice(0, 8)}...)` : '');
             if (!silent && typeof window.freeSslAppendTerminal === 'function') {
                 window.freeSslAppendTerminal(`[REQ] ${reqSummary}`, 'req');
@@ -2805,7 +3155,7 @@
                     options.headers['Content-Type'] = 'application/json';
                     options.body = JSON.stringify(body);
                 }
-                resp = await fetch(url, options);
+                resp = await apiFetch(url, options, allowPrompt && !silent);
             } catch (networkErr) {
                 const errMsg = 'Không kết nối được tới server. Hãy đảm bảo server đang chạy. (' + networkErr.message + ')';
                 if (typeof freeSslAppendTerminal === 'function') {
@@ -2832,7 +3182,7 @@
                 return { ok: false, data: null, status, errorText: 'JSON parse error: ' + e.message };
             }
             if (!resp.ok || data.error) {
-                const errText = data.error || `HTTP ${resp.status}`;
+                const errText = apiErrorMessage(data, `HTTP ${resp.status}`);
                 if (typeof freeSslAppendTerminal === 'function') {
                     freeSslAppendTerminal(`[ERR] ${method} ${url} -> HTTP ${status}: ${errText}`, 'error');
                 }
@@ -2864,7 +3214,7 @@
             const html = domains.map(d => {
                 const st = (d.status || 'pending').toLowerCase();
                 const cls = st === 'valid' ? 'ok' : (st === 'invalid' ? 'fail' : 'pending');
-                return `<div class="check-result-row ${cls}"><div><strong>${escapeHtml(d.domain || '-')}</strong><br><span class="small-line">Authorization: ${st}</span></div></div>`;
+                return `<div class="check-result-row ${cls}"><div><strong>${escapeHtml(d.domain || '-')}</strong><br><span class="small-line">Authorization: ${escapeHtml(st)}</span></div></div>`;
             }).join('');
             // Polling 3s/lần: chỉ chạm DOM khi nội dung thật sự đổi
             if (html === freeSslDomainProgressHtml) return;
@@ -2951,7 +3301,7 @@
                     freeSslSetActionState('issued');
                     freeSslShowMessage('Chứng chỉ đã cấp xong và được tải tự động.', 'success');
                     freeSslLog('ACME hoàn tất cấp cert', 'success');
-                    await freeSslLoadStoredList();
+                    await freeSslLoadStoredList(false); // trong polling: không hỏi token
                     return;
                 }
 
@@ -2960,7 +3310,7 @@
                     freeSslSetActionState('invalid');
                     freeSslShowMessage('ACME báo lỗi xác thực. Bạn có thể Retry.', 'error');
                     freeSslLog('Trạng thái ACME: invalid', 'error');
-                    await freeSslLoadStoredList();
+                    await freeSslLoadStoredList(false); // trong polling: không hỏi token
                 }
             };
 
@@ -3037,20 +3387,32 @@
                 freeSslShowMessage('Chưa có nội dung nhật ký để copy.', 'info');
                 return;
             }
+            const _copyFallback = () => {
+                // F7: KHÔNG dùng window.prompt() modal (đóng băng toàn bộ trang
+                // khi clipboard bị chặn ở tab nền). Fallback: textarea ẩn +
+                // execCommand, nếu vẫn thất bại thì hiện text trong ô inline
+                // để user tự bôi đen + Ctrl+C.
+                try {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.style.position = 'fixed';
+                    ta.style.left = '-9999px';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    freeSslShowMessage('Đã sao chép toàn bộ nhật ký vào Clipboard!', 'success');
+                } catch (e) {
+                    showInlineCopyText(text);
+                    freeSslShowMessage('Clipboard bị chặn — nội dung nhật ký đã hiện trong ô bên dưới, đã bôi đen, nhấn Ctrl+C để copy.', 'info');
+                }
+            };
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(text).then(() => {
                     freeSslShowMessage('Đã sao chép toàn bộ nhật ký vào Clipboard!', 'success');
-                }).catch(() => {
-                    prompt('Nhấn Ctrl+C để copy nhật ký:', text);
-                });
+                }).catch(_copyFallback);
             } else {
-                const ta = document.createElement('textarea');
-                ta.value = text;
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
-                freeSslShowMessage('Đã sao chép toàn bộ nhật ký vào Clipboard!', 'success');
+                _copyFallback();
             }
         };
 
@@ -3100,9 +3462,9 @@
             if (verifyBtn) {
                 verifyBtn.disabled = (freeSslStatus === 'valid' || freeSslStatus === 'issued' || freeSslStatus === 'finalizing');
                 if (freeSslStatus === 'finalizing') {
-                    verifyBtn.textContent = '⏳ Đang tự cấp cert...';
+                    verifyBtn.textContent = 'Đang tự cấp cert...';
                 } else {
-                    verifyBtn.textContent = '🔎 Bước 3: Kiểm tra xác thực (Pre-check)';
+                    verifyBtn.textContent = 'Bước 3: Kiểm tra xác thực (Pre-check)';
                 }
             }
             if (finalizeBtn) {
@@ -3132,7 +3494,7 @@
         async function freeSslRestoreActiveFromStorage(retryOnce = true) {
             const storageId = localStorage.getItem('freessl_active_storage_id');
             if (!storageId) return;
-            const { ok, data, status } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(storageId), null, 'GET');
+            const { ok, data, status } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(storageId), null, 'GET', false, false);
             if (!ok || !data) {
                 // Chỉ quên order đang theo dõi khi server xác nhận đã xóa (404).
                 // Lỗi mạng/server restart thì GIỮ key để tự khôi phục sau.
@@ -3244,12 +3606,16 @@
         function freeSslUpdateProviderNote() {
             const el = document.getElementById('freesslProviderNote');
             if (!el) return;
+            // F2: hiện ô nhập EAB chỉ khi chọn ZeroSSL/SSL.com + giải thích EAB.
+            const eabFields = document.getElementById('freesslEabFields');
+            const needsEab = freeSslProvider === 'sslcom' || freeSslProvider === 'zerossl';
+            if (eabFields) eabFields.style.display = needsEab ? 'block' : 'none';
             if (freeSslProvider === 'sslcom') {
-                el.innerHTML = '🔎 <strong>SSL.com:</strong> chỉ hỗ trợ <strong>1 domain</strong> (không wildcard, không multi-domain/SAN).';
+                el.innerHTML = '<strong>SSL.com:</strong> chỉ hỗ trợ <strong>1 domain</strong> (không wildcard, không multi-domain/SAN). <strong>Cần EAB</strong>: lấy KID + HMAC Key ở dashboard SSL.com (mục ACME / External Account Binding) rồi nhập vào 2 ô bên dưới. Không có EAB thì không tạo được order.';
             } else if (freeSslProvider === 'zerossl') {
-                el.innerHTML = '🔎 <strong>ZeroSSL:</strong> hỗ trợ multi-domain, <strong>không hỗ trợ wildcard</strong>. Nếu chỉ nhập domain gốc, hệ thống tự thêm <strong>www</strong>.';
+                el.innerHTML = '<strong>ZeroSSL:</strong> hỗ trợ multi-domain, <strong>không hỗ trợ wildcard</strong>. Nếu chỉ nhập domain gốc, hệ thống tự thêm <strong>www</strong>. <strong>Cần EAB</strong>: lấy KID + HMAC Key ở dashboard ZeroSSL (Developer / EAB Credentials) rồi nhập vào 2 ô bên dưới.';
             } else {
-                el.innerHTML = '🔎 <strong>Let\'s Encrypt:</strong> hỗ trợ wildcard + multi-domain. Nếu chỉ nhập domain gốc, hệ thống tự thêm <strong>www</strong>.';
+                el.innerHTML = '<strong>Let\'s Encrypt:</strong> hỗ trợ wildcard + multi-domain. Nếu chỉ nhập domain gốc, hệ thống tự thêm <strong>www</strong>. Không cần EAB.';
             }
         }
 
@@ -3317,7 +3683,7 @@
             const checkResults = Array.isArray(data.last_check_results) ? data.last_check_results : [];
             const checkResultsHtml = checkResults.length > 0 ? checkResults.map(r => `
                     <div class="check-result-row ${r.ok ? 'ok' : 'fail'}">
-                        <div><strong>${r.domain}</strong><br><span class="small-line">${r.detail}</span></div>
+                        <div><strong>${escapeHtml(r.domain || '')}</strong><br><span class="small-line">${escapeHtml(r.detail || '')}</span></div>
                     </div>
                 `).join('') : '';
             document.getElementById('freesslCheckResults').innerHTML = checkResultsHtml;
@@ -3333,14 +3699,14 @@
             else freeSslSetStep(ready ? 4 : 2);
         }
 
-        async function freeSslLoadStoredList() {
+        async function freeSslLoadStoredList(allowPrompt = true) {
             const keyword = document.getElementById('freesslStoredSearch').value.trim();
             const query = keyword ? `?q=${encodeURIComponent(keyword)}` : '';
             const listEl = document.getElementById('freesslStoredList');
             listEl.innerHTML = '<div class="freessl-storage-empty">Đang tải danh sách...</div>';
-            const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/list' + query, null, 'GET');
+            const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/list' + query, null, 'GET', false, allowPrompt);
             if (!ok) {
-                listEl.innerHTML = `<div class="freessl-storage-empty">❌ ${errorText}</div>`;
+                listEl.innerHTML = `<div class="freessl-storage-empty">${escapeHtml(errorText)}</div>`;
                 return;
             }
             if (!data.items || data.items.length === 0) {
@@ -3354,39 +3720,56 @@
                 `;
                 return;
             }
-            const visibleItems = data.items.slice(0, 100);
-            listEl.innerHTML = visibleItems.map(item => {
+            // F18: tách 2 nhóm — 'Đang xử lý' (pending/processing/...) và
+            // 'Đã cấp' (issued). Pending hiện 'Tạo lúc' + trạng thái + mã ngắn
+            // để phân biệt record trùng, KHÔNG hiện 'Cấp: - / Hết hạn: -'.
+            const statusMap = {
+                issued: { text: 'issued', style: 'background:#dcfce7;color:#166534;' },
+                ready: { text: 'ready', style: 'background:#dbeafe;color:#1d4ed8;' },
+                processing: { text: 'processing', style: 'background:#fef3c7;color:#92400e;' },
+                finalizing: { text: 'finalizing', style: 'background:#ffedd5;color:#9a3412;' },
+                pending: { text: 'pending', style: 'background:#fef3c7;color:#92400e;' }
+            };
+            const renderItem = (item) => {
                 const status = item.status || 'issued';
-                const statusMap = {
-                    issued: { text: '✅ issued', style: 'background:#dcfce7;color:#166534;' },
-                    ready: { text: '🟢 ready', style: 'background:#dbeafe;color:#1d4ed8;' },
-                    processing: { text: '🟡 processing', style: 'background:#fef3c7;color:#92400e;' },
-                    finalizing: { text: '🟠 finalizing', style: 'background:#ffedd5;color:#9a3412;' },
-                    pending: { text: '🟡 pending', style: 'background:#fef3c7;color:#92400e;' }
-                };
-                const st = statusMap[status] || { text: 'ℹ️ ' + escapeHtml(status), style: 'background:#e2e8f0;color:#334155;' };
+                const st = statusMap[status] || { text: '' + escapeHtml(status), style: 'background:#e2e8f0;color:#334155;' };
                 const safeId = escapeHtml(String(item.id || '')).replace(/'/g, '&#39;');
-
+                const shortId = String(item.id || '').slice(-8);
+                const isPending = status !== 'issued';
+                const metaBadges = isPending
+                    ? `<span class="freessl-storage-badge">Tạo: ${escapeHtml(item.created_at || '-')}</span>
+                       <span class="freessl-storage-badge">Trạng thái: ${st.text}</span>
+                       <span class="freessl-storage-badge">Mã: …${escapeHtml(shortId)}</span>`
+                    : `<span class="freessl-storage-badge">Cấp: ${escapeHtml(item.issued_at || '-')}</span>
+                       <span class="freessl-storage-badge">Hết hạn: ${escapeHtml(item.valid_to || '-')}</span>
+                       <span class="freessl-storage-badge">Mã: …${escapeHtml(shortId)}</span>`;
                 return `
                 <div class="freessl-storage-item">
                     <div>
                         <div class="freessl-storage-domain">${escapeHtml(item.domain || '')}</div>
                         <div class="freessl-storage-meta">
-                            <span class="freessl-storage-badge">📅 Cấp: ${escapeHtml(item.issued_at || '-')}</span>
-                            <span class="freessl-storage-badge">⏳ Hết hạn: ${escapeHtml(item.valid_to || '-')}</span>
-                            <span class="freessl-storage-badge">🧩 ${escapeHtml(item.challenge_type || '-')}</span>
-                            <span class="freessl-storage-badge" style="background:#e0f2fe;color:#0369a1;">🏪 ${escapeHtml(item.provider || 'letsencrypt')}</span>
+                            ${metaBadges}
+                            <span class="freessl-storage-badge">${escapeHtml(item.challenge_type || '-')}</span>
+                            <span class="freessl-storage-badge" style="background:#e0f2fe;color:#0369a1;">${escapeHtml(item.provider || 'letsencrypt')}</span>
                             <span class="freessl-storage-badge" style="${st.style}">${st.text}</span>
                         </div>
                     </div>
                     <div class="freessl-storage-actions">
-                        <button class="btn btn-secondary" onclick="freeSslViewStoredItem('${safeId}')">👁️ Mở</button>
-                        <button class="btn btn-danger" onclick="freeSslDeleteStoredItem('${safeId}')">🗑️ Xóa</button>
+                        <button class="btn btn-secondary" onclick="freeSslViewStoredItem('${safeId}')">Mở</button>
+                        <button class="btn btn-danger" onclick="freeSslDeleteStoredItem('${safeId}')">Xóa</button>
                     </div>
-                </div>
-            `;
-            }).join('') + (data.items.length > visibleItems.length
-                ? `<div class="freessl-storage-empty">… và ${data.items.length - visibleItems.length} mục nữa (dùng ô tìm kiếm để lọc).</div>` : '');
+                </div>`;
+            };
+            const pendingItems = data.items.filter(item => (item.status || 'issued') !== 'issued');
+            const issuedItems = data.items.filter(item => (item.status || 'issued') === 'issued');
+            const visiblePending = pendingItems.slice(0, 50);
+            const visibleIssued = issuedItems.slice(0, 50);
+            const groupHtml = (title, items) => items.length
+                ? `<div class="freessl-storage-group-title" style="font-weight:700;font-size:.85rem;color:#334155;margin:12px 0 6px">${title} (${items.length})</div>` + items.map(renderItem).join('')
+                : '';
+            listEl.innerHTML = groupHtml('Đang xử lý', visiblePending) + groupHtml('Đã cấp', visibleIssued) +
+                ((pendingItems.length > visiblePending.length || issuedItems.length > visibleIssued.length)
+                    ? `<div class="freessl-storage-empty">… và thêm mục nữa (dùng ô tìm kiếm để lọc).</div>` : '');
         }
 
         async function freeSslViewStoredItem(itemId) {
@@ -3420,10 +3803,27 @@
             const input = document.getElementById('freesslSanInput');
             const val = input.value.trim().toLowerCase();
             if (!val) return;
-            if (!freeSslSans.includes(val)) {
-                freeSslSans.push(val);
-                freeSslRenderSans();
+            // F11: validate SAN phía client (cùng quy tắc validateDomainFormat,
+            // cho phép wildcard *.example.com) — trùng/sai thì báo ngay.
+            if (freeSslSans.includes(val)) {
+                freeSslShowMessage('SAN này đã có trong danh sách: ' + val, 'info');
+                input.value = '';
+                input.focus();
+                return;
             }
+            const bare = val.replace(/^\*\./, '');
+            const fmtErr = validateDomainFormat(bare);
+            if (fmtErr) {
+                freeSslShowMessage('SAN không hợp lệ: ' + fmtErr, 'error');
+                freeSslLog('SAN không hợp lệ: ' + val + ' — ' + fmtErr, 'error');
+                return;
+            }
+            if (val.includes('*') && !val.startsWith('*.')) {
+                freeSslShowMessage('Wildcard chỉ hợp lệ dạng *.example.com: ' + val, 'error');
+                return;
+            }
+            freeSslSans.push(val);
+            freeSslRenderSans();
             input.value = '';
             input.focus();
         }
@@ -3442,7 +3842,7 @@
                 const label = document.createElement('span');
                 label.textContent = s;
                 const btn = document.createElement('button');
-                btn.textContent = '✕';
+                btn.textContent = '×';
                 btn.title = 'Xóa';
                 btn.dataset.san = s;
                 btn.addEventListener('click', () => freeSslRemoveSan(s));
@@ -3489,6 +3889,15 @@
             }
 
             const domainTokens = domain.split(/[\s,;]+/).filter(Boolean);
+            // F11: validate domain chính phía client trước khi gọi server.
+            for (const tok of domainTokens) {
+                const fmtErr = validateDomainFormat(tok.replace(/^\*\./, ''));
+                if (fmtErr || (tok.includes('*') && !tok.startsWith('*.'))) {
+                    freeSslShowMessage('Domain không hợp lệ: ' + (fmtErr || 'wildcard chỉ hợp lệ dạng *.example.com'), 'error');
+                    freeSslLog('Domain không hợp lệ: ' + tok, 'error');
+                    return;
+                }
+            }
             const hasWildcard = [...domainTokens, ...freeSslSans].some(x => (x || '').trim().startsWith('*.'));
             const hasMultiDomain = (domainTokens.length + freeSslSans.length) > 1;
             if (freeSslProvider === 'sslcom') {
@@ -3505,12 +3914,28 @@
                 freeSslShowMessage('ZeroSSL không hỗ trợ wildcard domain.', 'error');
                 return;
             }
+            // F12: wildcard + HTTP-01 chặn trước ở client, khỏi round-trip server.
+            if (hasWildcard && freeSslChallengeType === 'http-01') {
+                freeSslShowMessage('Wildcard domain chỉ hỗ trợ với DNS-01. Hãy chuyển sang DNS-01 (hoặc bỏ wildcard).', 'error');
+                freeSslLog('Wildcard + HTTP-01: đã chặn ở client, cần DNS-01.', 'error');
+                return;
+            }
+            // F2: EAB bắt buộc với ZeroSSL/SSL.com khi chưa cấu hình trên server.
+            const eabKid = (document.getElementById('freesslEabKid')?.value || '').trim();
+            const eabHmac = (document.getElementById('freesslEabHmac')?.value || '').trim();
+            if ((freeSslProvider === 'zerossl' || freeSslProvider === 'sslcom') && (!eabKid || !eabHmac)) {
+                freeSslShowMessage('Nhà cung cấp này yêu cầu EAB: nhập đủ EAB KID + HMAC Key ở 2 ô bên trên (hoặc cấu hình sẵn trên server).', 'error');
+                return;
+            }
 
             freeSslShowMessage('', '');
             freeSslAppendTerminal(`[REQ] Bắt đầu khởi tạo đơn hàng SSL cho: ${domain}`, 'req');
             freeSslAppendTerminal(`[INFO] Nhà cung cấp: ${freeSslProvider} | Thử thách: ${freeSslChallengeType}`, 'info');
-            freeSslAppendTerminal(`[WAIT] Đang sinh cặp khóa riêng RSA 2048-bit và gửi ACME Order...`, 'loading');
-            freeSslSetLoading(true, '⏳ Đang tạo RSA Key + CSR và gửi ACME Order...');
+            // F14: chỉ ghi 'đang gửi yêu cầu' trước khi gọi API — server validate
+            // domain trước, chỉ sinh key sau khi validate qua. Dòng 'đang sinh
+            // key' chỉ log sau khi server trả 200 (xem bên dưới).
+            freeSslAppendTerminal(`[WAIT] Đang gửi yêu cầu tạo order tới server...`, 'loading');
+            freeSslSetLoading(true, 'Đang tạo RSA Key + CSR và gửi ACME Order...');
             document.getElementById('freesslStartBtn').disabled = true;
             document.getElementById('freesslChallengeCard').style.display = 'none';
             document.getElementById('freesslFinalizeCard').style.display = 'none';
@@ -3518,13 +3943,20 @@
 
             try {
                 const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/start', {
-                    domain, sans: freeSslSans, challenge_type: freeSslChallengeType, email, provider: freeSslProvider
+                    domain, sans: freeSslSans, challenge_type: freeSslChallengeType, email, provider: freeSslProvider,
+                    eab_kid: eabKid, eab_hmac: eabHmac
                 });
                 if (!ok) {
-                    freeSslShowMessage('❌ ' + errorText, 'error');
+                    freeSslShowMessage(errorText, 'error');
                     freeSslLog('Tạo đơn hàng thất bại: ' + errorText, 'error');
                     return;
                 }
+                if (data.reused) {
+                    freeSslShowMessage('Đã có order đang xử lý cho domain này — dùng lại order cũ thay vì tạo mới.', 'info');
+                    freeSslLog('Order đã tồn tại (idempotency): dùng lại session cũ.', 'info');
+                }
+                // F14: server đã validate qua + sinh key/CSR xong mới trả 200.
+                freeSslAppendTerminal(`[INFO] Server đã sinh cặp khóa RSA 2048-bit + CSR và tạo ACME Order.`, 'info');
 
                 freeSslSessionId = data.session_id;
                 freeSslRememberActiveStorageId(data.storage_id || null);
@@ -3565,8 +3997,8 @@
                 const chFileContent = escapeHtml(ch.file_content || '');
                 html += `<div class="challenge-info-box">
                     <div class="challenge-info-header">
-                        <span>${type === 'dns-01' ? '🌐 DNS Challenge' : '📁 HTTP Challenge'} — <strong>${chDomain}</strong></span>
-                        <span class="freessl-storage-badge provider-badge">🏪 ${escapeHtml(provName)}</span>
+                        <span>${type === 'dns-01' ? 'DNS Challenge' : 'HTTP Challenge'} — <strong>${chDomain}</strong></span>
+                        <span class="freessl-storage-badge provider-badge">${escapeHtml(provName)}</span>
                     </div>
                     <div class="challenge-info-body">`;
 
@@ -3580,18 +4012,18 @@
                             <label>Tên bản ghi (Host/Name)</label>
                             <div class="challenge-value">
                                 <span id="dns_name_${idx}">${chDnsName}</span>
-                                <button class="copy-btn-small" onclick="freeSslCopyText('dns_name_${idx}')">📋 Copy</button>
+                                <button class="copy-btn-small" onclick="freeSslCopyText('dns_name_${idx}')">Copy</button>
                             </div>
                         </div>
                         <div class="challenge-field">
                             <label>Giá trị TXT (Value)</label>
                             <div class="challenge-value">
                                 <span id="dns_val_${idx}">${chDnsValue}</span>
-                                <button class="copy-btn-small" onclick="freeSslCopyText('dns_val_${idx}')">📋 Copy</button>
+                                <button class="copy-btn-small" onclick="freeSslCopyText('dns_val_${idx}')">Copy</button>
                             </div>
                         </div>
                         <div class="message-info challenge-note">
-                            📌 Vào nhà cung cấp DNS, thêm bản ghi TXT với tên <code>${chDnsName}</code> và giá trị trên.
+                            Vào nhà cung cấp DNS, thêm bản ghi TXT với tên <code>${chDnsName}</code> và giá trị trên.
                             DNS có thể mất 1–5 phút để lan truyền.
                         </div>`;
                 } else {
@@ -3600,18 +4032,18 @@
                             <label>Đường dẫn file cần tạo (trên webserver)</label>
                             <div class="challenge-value">
                                 <span id="file_path_${idx}">http://${chDomain}${chFilePath}</span>
-                                <button class="copy-btn-small" onclick="freeSslCopyText('file_path_${idx}')">📋 Copy</button>
+                                <button class="copy-btn-small" onclick="freeSslCopyText('file_path_${idx}')">Copy</button>
                             </div>
                         </div>
                         <div class="challenge-field">
                             <label>Nội dung file</label>
                             <div class="challenge-value">
                                 <span id="file_content_${idx}">${chFileContent}</span>
-                                <button class="copy-btn-small" onclick="freeSslCopyText('file_content_${idx}')">📋 Copy</button>
+                                <button class="copy-btn-small" onclick="freeSslCopyText('file_content_${idx}')">Copy</button>
                             </div>
                         </div>
                         <div class="message-info challenge-note">
-                            📌 Tạo file tại đường dẫn trên webserver với đúng nội dung. File phải truy cập được từ internet (HTTP, không redirect sang HTTPS).
+                            Tạo file tại đường dẫn trên webserver với đúng nội dung. File phải truy cập được từ internet (HTTP, không redirect sang HTTPS).
                         </div>`;
                 }
 
@@ -3638,7 +4070,9 @@
             }
             window._freeSslLastCheckClick = now;
             freeSslAppendTerminal(`[REQ] Bắt đầu bước 3: Kiểm tra xác thực (Pre-check) DNS...`, 'req');
-            freeSslAppendTerminal(`[INFO] Đang gửi yêu cầu làm mới DNS Cache tới Google (8.8.8.8) và Cloudflare (1.1.1.1)...`, 'info');
+            // F5: bước này chỉ tra cứu lại từ DNS công cộng (không flush cache
+            // của Google/Cloudflare — họ không có API flush công khai).
+            freeSslAppendTerminal(`[INFO] Đang kiểm tra lại bản ghi từ DNS công cộng (Google 8.8.8.8, Cloudflare 1.1.1.1)...`, 'info');
             freeSslSetStep(3);
             freeSslSetActionState('processing');
 
@@ -3658,7 +4092,7 @@
                     data.dns_cache_clear.forEach(group => {
                         const targets = Array.isArray(group.targets) ? group.targets : (group.provider ? [group] : []);
                         targets.forEach(target => {
-                            const statusText = target.ok ? 'Đã làm mới (200 OK)' : 'Chưa cập nhật';
+                            const statusText = target.ok ? 'Tra cứu được (DNS trả lời)' : 'Không tra cứu được (lỗi DNS/timeout)';
                             window.freeSslAppendTerminal(`[INFO] Public DNS [${target.label || target.provider || 'DNS'}]: ${statusText}`, target.ok ? 'info' : 'warn');
                         });
                     });
@@ -3712,8 +4146,8 @@
                     freeSslSetStep(5);
                     freeSslSetActionState('issued');
                     freeSslLog('[OK] Đã tải chứng chỉ thành công', 'success');
-                    freeSslShowMessage('🎉 Chứng chỉ SSL đã được cấp thành công! Có hiệu lực 90 ngày.', 'success');
-                    await freeSslLoadStoredList();
+                    freeSslShowMessage('Chứng chỉ SSL đã được cấp thành công! Có hiệu lực 90 ngày.', 'success');
+                    await freeSslLoadStoredList(false); // trong polling: không hỏi token
                     return;
                 }
 
@@ -3746,7 +4180,7 @@
             }
             freeSslAppendTerminal(`[REQ] Bước 4: Gửi yêu cầu ký và phát hành chứng chỉ (Finalize Order)...`, 'req');
             freeSslAppendTerminal(`[WAIT] Đang chờ CA phát hành chứng chỉ và thu thập Certificate Bundle...`, 'loading');
-            freeSslSetLoading(true, '🔐 Đang yêu cầu Let\'s Encrypt xác thực & cấp chứng chỉ...');
+            freeSslSetLoading(true, 'Đang yêu cầu Let\'s Encrypt xác thực & cấp chứng chỉ...');
             document.getElementById('freesslFinalizeBtn').disabled = true;
             freeSslSetStep(4);
             freeSslSetActionState('finalizing');
@@ -3775,7 +4209,7 @@
                 document.getElementById('freesslFinalizeCard').style.display = 'none';
                 freeSslSetStep(5);
                 freeSslSetActionState('issued');
-                freeSslAppendTerminal(`[SUCCESS] 🎉 CHỨNG CHỈ SSL ĐÃ ĐƯỢC CẤP THÀNH CÔNG! Hạn dùng 90 ngày.`, 'success');
+                freeSslAppendTerminal(`[SUCCESS] CHỨNG CHỈ SSL ĐÃ ĐƯỢC CẤP THÀNH CÔNG! Hạn dùng 90 ngày.`, 'success');
                 freeSslAppendTerminal(`[INFO] Đã sẵn sàng: Certificate (CRT), Private Key (KEY), CA Bundle và Full Chain.`, 'success');
                 freeSslAppendTerminal(`[INFO] Bạn có thể bấm 'Tải Tất Cả (ZIP)' hoặc 'Lưu vào Desktop/ssl'.`, 'info');
                 freeSslShowMessage('Chứng chỉ SSL đã được cấp thành công! Có hiệu lực 90 ngày.', 'success');
@@ -3792,9 +4226,20 @@
 
         function freeSslCopy(elementId) {
             const el = document.getElementById(elementId);
-            el.select();
-            document.execCommand('copy');
-            freeSslShowMessage('Đã copy vào clipboard.', 'success');
+            const text = el.value || el.textContent || '';
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => {
+                    freeSslShowMessage('Đã copy vào clipboard.', 'success');
+                }).catch(() => {
+                    el.select();
+                    try { document.execCommand('copy'); } catch (e) {}
+                    freeSslShowMessage('Đã copy vào clipboard.', 'success');
+                });
+            } else {
+                el.select();
+                try { document.execCommand('copy'); } catch (e) {}
+                freeSslShowMessage('Đã copy vào clipboard.', 'success');
+            }
         }
 
         function freeSslCopyText(elementId) {
@@ -3837,7 +4282,9 @@
 
             try {
                 const pemContent = [privateKey, cert, caBundle].filter(Boolean).join('\n') + '\n';
-                const pfxBuffer = await createPFX(privateKey, fullchain || [cert, caBundle].filter(Boolean).join('\n\n'), '123456');
+                // Mật khẩu PFX mặc định 123456 (user yêu cầu 30/11: Free SSL về 123456 luôn).
+                const pfxPassword = '123456';
+                const pfxBuffer = await createPFX(privateKey, fullchain || [cert, caBundle].filter(Boolean).join('\n\n'), pfxPassword);
 
                 const zip = new JSZip();
                 zip.file('cert.crt', cert + '\n');
@@ -3857,7 +4304,7 @@
                 document.body.removeChild(a);
                 URL.revokeObjectURL(url);
 
-                freeSslShowMessage('Đã tạo ZIP gồm 6 file: cert, key, ca-bundle, fullchain, PEM, PFX (password PFX: 123456).', 'success');
+                freeSslShowMessage('Đã tạo ZIP gồm 6 file: cert, key, ca-bundle, fullchain, PEM, PFX (mật khẩu PFX: ' + pfxPassword + ' — mật khẩu mặc định).', 'success');
             } catch (err) {
                 freeSslShowMessage('Không thể tạo PEM/PFX: ' + (err.message || err), 'error');
             }
@@ -3929,23 +4376,26 @@
 
         switchTab(document.querySelector('.tab-btn.active')?.dataset.tab || 'dns');
         initTabNavigationA11y();
+        // Mobile: <select> chọn tab (thay dải tab cuộn ngang) — P2
+        const tabSelectEl = document.getElementById('tabSelect');
+        if (tabSelectEl) tabSelectEl.addEventListener('change', (e) => switchTab(e.target.value));
         setDnsView(dnsViewMode);
         freeSslPositionStorageModal();
         window.addEventListener('resize', freeSslPositionStorageModal);
 
-        freeSslLoadStoredList();
+        freeSslLoadStoredList(false); // tải lúc mở trang: 401 thì thôi, không hỏi token
         freeSslRestoreActiveFromStorage();
         freeSslSetActionState('pending');
         freeSslUpdateProviderNote();
         setSSLDecoderMode('match');
         setupSSLDecoderAutoRun();
 
-        // Nút "Hiển thị SSL" ghim giữa-trang bên phải: đưa ra document.body để
-        // position:fixed bám theo viewport (tránh bị backdrop-filter của tab giữ lại).
-        const sslQuickFloatEl = document.getElementById('sslQuickFloat');
-        if (sslQuickFloatEl && sslQuickFloatEl.parentElement !== document.body) {
-            document.body.appendChild(sslQuickFloatEl);
-        }
+        // Đợt 2 (01/12/2026): KHÔNG đưa #sslQuickFloat ra document.body nữa.
+        // Nút này giờ nằm trong luồng tab (dark-terminal.css §15j:
+        // position:static, căn phải) nên không đè lên nội dung khi cuộn;
+        // dời ra body chỉ cần cho position:fixed cũ (top:50%) vốn gây đè
+        // lên ô Bundle 3.434 px² / dropzone ZIP 812 px². updateSslQuickFloat()
+        // vẫn ẩn/hiện nút bằng .is-hidden như cũ.
         if (typeof updateSslQuickFloat === 'function') {
             try { updateSslQuickFloat(); } catch (e) {}
         }

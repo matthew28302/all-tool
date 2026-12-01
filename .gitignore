@@ -1,5 +1,9 @@
 # Local SSL issued store (do not commit)
 acme/issued_ssl_store.json
+# ACME account key (private key Let's Encrypt thật) — KHÔNG commit.
+# LƯU Ý: file này đang bị track trong git; .gitignore chỉ chặn commit mới.
+# Muốn gỡ khỏi repo phải rotate key + git rm --cached (việc còn treo, xem báo cáo P0).
+acme/acme_accounts.json
 # Local secrets (credentials chỉ nằm ở env / file này, không nằm trong source)
 local_secrets.json
 # Sensitive files / tabs to hide before pushing to GitHub
@@ -23,25 +27,37 @@ __pycache__/
 *.pyc
 *.pyo
 .venv/
+.venv-test/
 venv/
 env/
 
 # Runtime artifacts
 *.log
+watchdog.state
 *.db
 *.lock
 *.bak
 *.backup
 *.broken
 *.swp
+.tmp/
 
 # Temp / dev junk
 proxy.txt
 test_*.py
 test_*.sh
 test_*.json
+# Ngoại lệ: giữ lại test suite trong tests/ (không phải file test rác ở root)
+!tests/*.py
+perf_*.py
+perf_*.json
+stress_test.py
+stress_log.jsonl
 recovered_js.txt
 modify_matches.txt
+# Browser profile rác trong design-proposals + thumbnail PNG (push tool chỉ nhận file text)
+design-proposals/.vivaldi-design-c/
+design-proposals/thumbs/
 
 # IDE / OS
 .idea/

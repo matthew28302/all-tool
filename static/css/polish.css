@@ -1,0 +1,759 @@
+/* all-tool — polish.css
+ * Polish tổng thể: spacing, phân cấp tiêu đề, card/nền, bảng kết quả, responsive (nhóm D).
+ * Load sau style.min.css / buttons-forms.css / dns-chips.css (chỉ sau mailtest.css là
+ * file riêng của tab Mail Test, không đụng phần này). Chỉ override layout/tổng thể:
+ * KHÔNG sửa nút bấm (.btn, .tab-btn — nhóm C) và KHÔNG sửa chip chọn bản ghi DNS
+ * (.record-types label — nhóm B). Mọi màu đi qua token :root đã có trong style.css.
+ *
+ * Direction: dashboard công cụ kỹ thuật — calm, exact, technical. Chrome lặng,
+ * teal #008080 + amber #ea9a1e giữ nguyên, tăng tương phản thay vì đổi tông.
+ * Thang spacing 4px duy nhất, 1 container width, 1 radius cho mỗi tầng lồng nhau,
+ * heading 1 weight + 1 màu, label sentence-case không tracked-caps, giá trị kỹ
+ * thuật dùng JetBrains Mono, trạng thái = màu + chữ + viền (không chỉ dựa vào màu).
+ */
+
+/* ---------- Token bổ sung (spacing / radius / trạng thái) ---------- */
+:root {
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+    --sp-8: 32px;
+    --gap-section: 24px;   /* giữa các khối lớn trong một tab */
+    --gap-card: 16px;      /* giữa các card/panel trong một khối */
+    --gap-item: 12px;      /* giữa các mục trong một card */
+    --gap-tight: 8px;      /* giữa các phần tử kề nhau */
+    --radius-outer: 20px;  /* .tab-content — tầng ngoài cùng */
+    --radius-panel: 16px;  /* panel cấp 1 trong tab */
+    --radius-card: 12px;   /* card cấp 2 nằm trong panel */
+    --radius-control: 10px; /* input / textarea / select */
+    --status-ok: #15803d;
+    --status-ok-bg: #dcfce7;
+    --status-ok-line: #86efac;
+    --status-warn: #b45309;
+    --status-warn-bg: #fef3c7;
+    --status-warn-line: #fcd34d;
+    --status-err: #b91c1c;
+    --status-err-bg: #fee2e2;
+    --status-err-line: #fca5a5;
+}
+
+/* ---------- Nền trang: phẳng, một màu, không gradient ---------- */
+body {
+    background: var(--ui-bg);
+}
+
+/* ---------- Container duy nhất + nhịp section thống nhất ---------- */
+.tab-content {
+    max-width: 1120px;
+    width: 100%;
+    margin: var(--sp-6) auto;
+    border: 1px solid var(--ui-line-strong);
+    border-radius: var(--radius-outer);
+    background: #ffffff;
+    box-shadow: var(--ui-shadow-soft);
+    min-width: 0;
+}
+
+/* Một nhịp duy nhất cho mọi tab: flex column + gap 24px, con trực tiếp
+   không tự mang margin (margin-bottom lẻ 14/16/20/28px cũ bị xóa). */
+.tab-content.active {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-section);
+}
+.tab-content.active > * {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    /* Flex column + chiều cao tab bị giới hạn: con trực tiếp có
+       overflow:hidden (vd .freessl-steps) có automatic minimum size = 0
+       nên bị flex-shrink bóp dẹp; tắt shrink để nội dung cuộn thay vì xẹp. */
+    flex-shrink: 0;
+}
+/* Khối message rỗng không chiếm khoảng trống */
+.tab-content.active > .message:empty {
+    display: none;
+}
+
+/* Nhịp trong từng tab (grid chính của tab) */
+.dns-shell,
+.ssl-shell,
+.email-auth-shell {
+    gap: var(--gap-section);
+}
+.dns-hero {
+    gap: var(--gap-card);
+}
+.cert-stack {
+    gap: var(--gap-card);
+}
+.history-timeline {
+    gap: var(--gap-card);
+}
+.email-auth-grid,
+.history-source-summary {
+    gap: var(--gap-card);
+}
+.dns-record-grid,
+.ssl-info-grid,
+.host-info-grid,
+.history-source-summary {
+    gap: var(--gap-card);
+}
+.bulk-table {
+    gap: var(--gap-item);
+}
+.dns-resolver-grid {
+    gap: var(--gap-item);
+}
+.certificate-chain-list,
+.history-record-list {
+    gap: var(--gap-item);
+}
+.freessl-storage-list {
+    gap: var(--gap-item);
+}
+
+/* ---------- Phân cấp tiêu đề: 1 weight (700) + 1 màu ---------- */
+.dns-panel-title,
+.ssl-header h2,
+.sslcheck-header h2,
+.hostcheck-header h2,
+.ssldecoder-header h2,
+.freessl-header h2 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    color: var(--ui-text);
+}
+.ssl-header,
+.sslcheck-header,
+.hostcheck-header,
+.ssldecoder-header,
+.freessl-header {
+    padding: 0;
+}
+.ssl-header h2,
+.sslcheck-header h2,
+.hostcheck-header h2,
+.ssldecoder-header h2,
+.freessl-header h2 {
+    margin-bottom: var(--sp-2);
+}
+.section-title,
+.freessl-card h3,
+.result-box h3,
+.decoder-section h3,
+.ssl-mode-card h3,
+.dns-record-title,
+.history-bucket-title,
+.email-auth-check-head h3,
+.freessl-storage-sidebar-header h3 {
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    color: var(--ui-text);
+}
+.section-title {
+    margin-bottom: 0;
+}
+.freessl-card h3,
+.result-box h3,
+.decoder-section h3,
+.ssl-mode-card h3 {
+    margin-bottom: var(--gap-card);
+}
+.dns-panel-header {
+    margin-bottom: var(--gap-card);
+}
+.dns-section-head {
+    margin-bottom: var(--gap-card);
+}
+
+/* ---------- Label: sentence-case, không tracked-caps, 1 màu phụ ---------- */
+.ssl-info-card .card-title,
+.host-info-card .card-title,
+.decode-info-item .label,
+.history-summary-label,
+.dns-stat-label,
+.summary-card .label,
+.challenge-field label,
+.cert-label,
+.certificate-chain-grid b,
+.bulk-table-head,
+.record-col-header {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ui-text-sub);
+}
+.record-col-header {
+    font-size: 0.8rem;
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--ui-surface-soft);
+    border-bottom: 1px solid var(--ui-line-strong);
+}
+.summary-card .label {
+    margin-bottom: var(--sp-2);
+}
+.history-summary-label {
+    margin-bottom: 0;
+}
+.history-summary-value {
+    margin-top: var(--sp-2);
+}
+.cert-label {
+    margin-bottom: var(--sp-1);
+}
+.certificate-chain-grid b {
+    font-size: 0.8rem;
+}
+
+/* ---------- Card / nền: 1 tầng ngoài, panel mềm, card trắng, không shadow lồng ---------- */
+/* Tầng ngoài (.tab-content) là card duy nhất có shadow; panel cấp 1 nền mềm,
+   không shadow; card cấp 2 nền trắng, viền hairline, không shadow. */
+.search-box,
+.result-box,
+.decoder-section,
+.freessl-card,
+.dns-card,
+.dnssec-card,
+.ssl-mode-card,
+.history-timeline-bucket,
+.certificate-chain-item,
+.email-auth-summary-main,
+.email-auth-summary-mx,
+.history-type-card,
+.freessl-cert-box,
+.ssl-quick-modal,
+.freessl-terminal-container,
+.challenge-info-box,
+.freessl-log-box,
+.history-source-error,
+.history-empty,
+.chain-empty,
+.ssl-quick-error,
+.ssl-quick-empty,
+.match-result,
+.upload-area {
+    border: 1px solid var(--ui-line);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+    background: var(--ui-surface-soft);
+}
+.search-box,
+.result-box,
+.decoder-section,
+.freessl-card,
+.dns-card,
+.dnssec-card,
+.ssl-mode-card,
+.email-auth-summary-main,
+.email-auth-summary-mx {
+    padding: var(--sp-5);
+}
+.history-timeline-bucket,
+.certificate-chain-item,
+.history-type-card {
+    padding: 0;
+}
+.ssl-info-card,
+.host-info-card,
+.dns-record-card,
+.history-summary-card,
+.history-record-item,
+.bulk-table-row,
+.decode-info-item,
+.freessl-storage-item,
+.ssl-quick-item,
+.dns-resolver-card,
+.email-auth-system,
+.email-auth-check-card,
+.dnssec-row {
+    border: 1px solid var(--ui-line);
+    border-radius: var(--radius-card);
+    box-shadow: none;
+    background: #ffffff;
+}
+.ssl-info-card,
+.host-info-card {
+    padding: var(--sp-4);
+    min-height: 0;
+}
+.history-summary-card {
+    padding: var(--sp-4);
+}
+.history-record-item {
+    padding: var(--sp-4);
+}
+.bulk-table-row {
+    padding: var(--sp-4);
+}
+.decode-info-item {
+    padding: var(--sp-3) var(--sp-4);
+}
+.freessl-storage-item {
+    padding: var(--sp-4);
+}
+.dns-resolver-card {
+    padding: var(--sp-3);
+}
+.email-auth-check-card {
+    padding: var(--sp-4);
+}
+.dnssec-row {
+    padding: var(--sp-3) var(--sp-4);
+    background: #ffffff;
+}
+.ssl-quick-item {
+    padding: var(--sp-3) var(--sp-4);
+}
+.dns-record-header {
+    padding: var(--sp-4);
+}
+.dns-record-body {
+    padding: var(--sp-4);
+}
+.dns-search-card,
+.dns-stats-card {
+    padding: var(--sp-5);
+}
+.dns-results-panel {
+    padding: var(--sp-5);
+}
+.history-bucket-head {
+    padding: var(--sp-3) var(--sp-4);
+}
+.history-record-list,
+.history-type-body {
+    padding: var(--sp-3);
+}
+
+/* ---------- Phẳng hóa gradient còn sót (không gradient tím-xanh) ---------- */
+.dns-search-card {
+    background: var(--ui-surface-soft);
+}
+.dns-stats-card {
+    background: #eaf4f4;
+}
+.dns-record-header {
+    background: var(--ui-surface-soft);
+}
+.history-bucket-head {
+    background: var(--ui-surface-soft);
+}
+.history-summary-card {
+    background: #ffffff;
+}
+.ssl-info-card,
+.host-info-card {
+    background: #ffffff;
+}
+.ssl-status-badge.valid {
+    background: var(--status-ok-bg);
+}
+.ssl-status-badge.invalid {
+    background: var(--status-err-bg);
+}
+.ssl-quick-head {
+    background: #ffffff;
+}
+.app-hero-list li::before {
+    background: var(--ui-accent);
+}
+
+/* ---------- Tím / hồng / xanh dương lạc tông -> teal + neutral ---------- */
+.ssl-mode-card {
+    border-color: var(--ui-line);
+}
+.ssl-mode-pill {
+    background: var(--ui-accent-soft);
+    border-color: var(--ui-line);
+    color: var(--ui-accent-strong);
+}
+.ssl-detect-chip {
+    background: #f1f5f9;
+    border-color: var(--ui-line);
+    color: #475569;
+}
+.ssl-detect-chip.success {
+    background: var(--status-ok-bg);
+    border-color: var(--status-ok-line);
+    color: var(--status-ok);
+}
+.ssl-detect-chip.error {
+    background: var(--status-err-bg);
+    border-color: var(--status-err-line);
+    color: var(--status-err);
+}
+.ssl-choice-card {
+    border-color: var(--ui-line);
+    background: #ffffff;
+    box-shadow: none;
+}
+.ssl-choice-card:hover {
+    border-color: var(--ui-accent);
+}
+.ssl-choice-icon {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-strong);
+}
+.ssl-quick-modal {
+    border-color: var(--ui-line);
+}
+.ssl-quick-head {
+    border-bottom-color: var(--ui-line);
+}
+.ssl-quick-item-go {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-strong);
+    border-color: #bfe3e3;
+}
+.upload-area {
+    border-color: var(--ui-accent);
+    background: #ffffff;
+}
+.upload-area:hover {
+    border-color: var(--ui-accent-strong);
+    background: var(--ui-accent-soft);
+}
+.upload-area.dragover {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+}
+.ssldecoder-mode-btn:hover {
+    border-color: var(--ui-accent);
+    color: var(--ui-accent-strong);
+}
+.ssldecoder-mode-btn.active {
+    background: var(--ui-accent-soft);
+    border-color: var(--ui-accent);
+    color: var(--ui-accent-strong);
+}
+.decoder-section h3 .badge-match {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-strong);
+}
+.decoder-section h3 .badge-decode {
+    background: #f1f5f9;
+    color: #475569;
+}
+.dns-badge,
+.bulk-domain-pill,
+.san-item,
+.provider-badge {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-strong);
+    border-color: #bfe3e3;
+}
+.dns-badge {
+    border: 1px solid #bfe3e3;
+}
+.email-auth-dkim-selectors span {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-strong);
+}
+.history-record-answer {
+    color: var(--ui-accent-strong);
+}
+.record-header .type {
+    color: var(--ui-accent-strong);
+}
+.history-type-filter.is-filtering {
+    outline-color: var(--ui-accent);
+}
+.ssl-quick-search:focus {
+    border-color: var(--ui-accent);
+    box-shadow: 0 0 0 4px rgba(0, 128, 128, 0.12);
+    outline: none;
+}
+
+/* ---------- Giá trị kỹ thuật: JetBrains Mono + tabular-nums ---------- */
+.dns-stat-value,
+.ssl-info-card .card-value,
+.host-info-card .card-value,
+.cert-date-value,
+.freessl-storage-domain,
+.history-summary-value,
+.bulk-domain-pill,
+.dns-resolver-ip {
+    font-family: var(--font-mono);
+}
+.dns-stat-value,
+.history-summary-value,
+.ssl-info-card .card-value.large {
+    font-variant-numeric: tabular-nums;
+}
+.ssl-info-card .card-value,
+.host-info-card .card-value {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+.ssl-info-card .card-value.large {
+    font-size: 1.6rem;
+    font-weight: 700;
+}
+.cert-date-value {
+    font-size: 0.92rem;
+}
+.freessl-storage-domain {
+    font-size: 0.95rem;
+}
+code,
+.code-chip {
+    font-family: var(--font-mono);
+}
+
+/* ---------- Bảng / khu vực kết quả: hàng đọc được, trạng thái rõ ---------- */
+.server-row {
+    border-bottom: 1px solid var(--ui-line);
+}
+.server-row:hover {
+    background: var(--ui-surface-soft);
+}
+/* Ghi chú lỗi DNS do JS chèn vào grid: chiếm trọn hàng, không kéo dài theo hàng */
+.dns-record-grid > .message {
+    grid-column: 1 / -1;
+    align-self: start;
+}
+.dns-record-grid > .message:empty {
+    display: none;
+}
+/* Huy hiệu trạng thái resolver chứa chữ ("Lỗi"): vòng tròn 20px cố định làm
+   chữ tràn và bị cắt ở mép card — đổi thành pill vừa chữ. */
+.dns-resolver-status {
+    width: auto;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    white-space: nowrap;
+}
+.dns-resolver-top > div {
+    min-width: 0;
+}
+.dns-resolver-name {
+    overflow-wrap: anywhere;
+}
+.dns-resolver-card {
+    min-width: 0;
+}
+/* Giá trị rỗng dài ("Không kiểm tra được (lỗi tra cứu)"): chiếm trọn chiều
+   ngang card, căn giữa, thay vì vỡ thành 4 dòng trong pill hẹp. */
+.dns-resolver-values .dns-empty-value {
+    flex: 1 1 100%;
+    justify-content: center;
+    text-align: center;
+}
+.record-body {
+    border-color: var(--ui-line);
+}
+.record-header {
+    border-color: var(--ui-line);
+}
+.certificate-chain-grid {
+    gap: var(--sp-3) var(--sp-4);
+}
+.cert-date-label,
+.cert-date-value {
+    padding: var(--sp-2) 0;
+}
+.rate.full,
+.dns-rate.full {
+    border: 1px solid var(--status-ok-line);
+}
+.rate.partial,
+.dns-rate.partial {
+    border: 1px solid var(--status-warn-line);
+}
+.rate.none,
+.dns-rate.none {
+    border: 1px solid var(--status-err-line);
+}
+.ssl-status-badge.valid {
+    border: 1px solid var(--status-ok-line);
+}
+.ssl-status-badge.invalid {
+    border: 1px solid var(--status-err-line);
+}
+.check-result-row.ok {
+    border: 1px solid var(--status-ok-line);
+}
+.check-result-row.fail {
+    border: 1px solid var(--status-err-line);
+}
+.check-result-row.pending {
+    border: 1px solid var(--ui-line-strong);
+}
+.bulk-ssl-badge.ok {
+    border: 1px solid var(--status-ok-line);
+}
+.bulk-ssl-badge.warning {
+    border: 1px solid var(--status-warn-line);
+}
+.bulk-ssl-badge.error {
+    border: 1px solid var(--status-err-line);
+}
+.dns-resolver-card.success {
+    border-color: var(--status-ok-line);
+}
+.dns-resolver-card.error {
+    border-color: var(--status-err-line);
+}
+.email-auth-check-card.is-found {
+    border-color: var(--status-ok-line);
+}
+.email-auth-check-card.is-missing {
+    border-color: var(--status-err-line);
+}
+.freessl-cert-box {
+    border: 1px solid var(--status-ok-line);
+    background: #f0fdf4;
+}
+.freessl-cert-box h4 {
+    color: var(--status-ok);
+}
+
+/* ---------- Form control: 1 radius, không đụng nút ---------- */
+.search-input,
+.dns-input,
+.freessl-input,
+.bulk-input,
+.ssl-paste-input,
+.result-box textarea,
+.freessl-cert-box textarea,
+.decoder-col textarea {
+    border-radius: var(--radius-control);
+}
+.ssl-paste-input,
+.result-box textarea,
+.freessl-cert-box textarea,
+.decoder-col textarea,
+.dns-input,
+.search-input,
+.freessl-input {
+    border-color: var(--ui-line-strong);
+}
+
+/* ---------- Tap target tối thiểu 44px (control chuyển đổi, không phải .btn) ---------- */
+.dns-view-btn,
+.history-source-btn,
+.ssldecoder-mode-btn {
+    min-height: 44px;
+}
+.copy-btn-small {
+    min-height: 44px;
+    min-width: 44px;
+}
+.ssl-quick-close {
+    width: 44px;
+    height: 44px;
+}
+
+/* ---------- Reduced motion: tắt mọi animation/transition ---------- */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* ---------- Responsive: giữ nhịp ở tablet ---------- */
+@media (max-width: 980px) {
+    .tab-content {
+        margin: 0 auto;
+    }
+    .ssl-info-card,
+    .host-info-card {
+        min-height: 0;
+    }
+}
+
+/* ---------- Responsive 390px: 1 cột, nút full-width khi cần ---------- */
+@media (max-width: 768px) {
+    .tab-content {
+        border-radius: 14px;
+        padding: 14px;
+    }
+    .search-box,
+    .result-box,
+    .decoder-section,
+    .freessl-card,
+    .dns-card,
+    .dnssec-card,
+    .ssl-mode-card,
+    .email-auth-summary-main,
+    .email-auth-summary-mx {
+        padding: var(--sp-4);
+    }
+    .dns-search-card,
+    .dns-stats-card,
+    .dns-results-panel {
+        padding: var(--sp-4);
+    }
+    .ssl-quick-float {
+        top: auto;
+        bottom: 16px;
+        right: 16px;
+    }
+    /* .search-row chuyển sang column ở mobile: flex-basis 200px cũ (vốn là
+       chiều rộng) thành chiều cao khiến ô input cao ~120px. */
+    .search-row > .search-input {
+        flex: 1 1 auto;
+    }
+}
+
+@media (max-width: 480px) {
+    .tab-content.active {
+        gap: var(--sp-5);
+    }
+    .search-row .btn,
+    .dns-search-row .btn,
+    .freessl-input-row .btn,
+    #freesslStartBtn,
+    .freessl-cert-box h4 .btn {
+        width: 100%;
+    }
+    .dns-section-head {
+        flex-wrap: wrap;
+    }
+    .ssl-basic-row {
+        grid-template-columns: 1fr;
+        gap: var(--sp-1);
+    }
+    .challenge-value {
+        flex-wrap: wrap;
+    }
+    /* Bước Free SSL: xếp 3 + 2 thay vì cuộn ngang 610px */
+    .freessl-steps {
+        flex-wrap: wrap;
+        overflow-x: visible;
+    }
+    .freessl-step {
+        flex: 1 1 calc(33.333% - 8px);
+        min-width: 0;
+        border-right: none;
+        border-bottom: 1px solid var(--ui-line);
+    }
+    .freessl-step:nth-child(3n) {
+        border-right: none;
+    }
+    .freessl-step:last-child,
+    .freessl-step:nth-last-child(2) {
+        border-bottom: none;
+    }
+    .dns-panel-title {
+        font-size: 1.3rem;
+    }
+    .ssl-info-card .card-value.large {
+        font-size: 1.4rem;
+    }
+}

@@ -1,0 +1,222 @@
+/* Hallmark stamp: dns-chips · component: DNS record-type chips + DNS tab layout · theme: all-tool teal #008080 / amber #ea9a1e · critique: selected state must read at a glance, unchecked must stay legible, 44px tap targets */
+ /* Critique line: chip = pill + real checkbox box that fills with a white box + teal check when selected; no gradient, no card-in-card, no emoji icon. */
+:root {
+  --dns-chip-bg: #ffffff;
+  --dns-chip-bg-checked: var(--color-teal-600, #008080);
+  --dns-chip-bg-checked-hover: var(--color-teal-700, #006666);
+  --dns-chip-bg-hover: var(--ui-accent-soft, #d9f2f2);
+  --dns-chip-border: var(--color-line-strong, #bdccdb);
+  --dns-chip-border-hover: var(--color-teal-600, #008080);
+  --dns-chip-border-checked: var(--color-teal-700, #006666);
+  --dns-chip-text: var(--color-ink-700, #334155);
+  --dns-chip-text-checked: #ffffff;
+  --dns-chip-check-bg: #ffffff;
+  --dns-chip-check-mark: var(--color-teal-700, #006666);
+  --dns-chip-box-border: var(--color-ink-400, #64748b);
+  --dns-chip-focus: var(--color-amber-500, #ea9a1e);
+  --dns-chip-radius: 999px;
+  --dns-chip-gap: 10px;
+}
+
+/* Bộ chọn kiểu bản ghi: hàng chip wrap gọn, khoảng cách đều. */
+/* Không dùng display !important ở đây: setDnsMode() ẩn/hiện bằng inline style.display. */
+#recordTypes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dns-chip-gap);
+  margin-top: 14px;
+}
+
+/* Nhãn nhóm, sentence-case, không tracked-caps. Nằm trong #recordTypes nên ẩn theo khi ở basic mode. */
+#recordTypes .dns-chips-caption {
+  flex: 0 0 100%;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ui-text-sub, #536981);
+  margin-bottom: 2px;
+}
+
+/* Chip chưa chọn: nền trắng, viền rõ, chữ ink-700 tương phản tốt, không mờ. */
+#recordTypes label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  background: var(--dns-chip-bg);
+  border: 2px solid var(--dns-chip-border);
+  border-radius: var(--dns-chip-radius);
+  color: var(--dns-chip-text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+#recordTypes label:hover {
+  border-color: var(--dns-chip-border-hover);
+  background: var(--dns-chip-bg-hover);
+  color: var(--color-teal-700, #006666);
+}
+
+#recordTypes label:active {
+  transform: translateY(1px);
+}
+
+/* Bàn phím: vòng focus amber rõ trên cả hai trạng thái. Input vẫn focusable dù ẩn visually. */
+#recordTypes label:focus-within {
+  outline: 3px solid var(--dns-chip-focus);
+  outline-offset: 2px;
+}
+
+/* Ẩn checkbox gốc khỏi layout nhưng giữ focusable + đọc được bởi screen reader. */
+#recordTypes label input[type="checkbox"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#recordTypes label span {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Ô vuông checkbox thật trước tên loại: chưa chọn là ô trống viền rõ. */
+#recordTypes label span::before {
+  content: "";
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  border-radius: 5px;
+  border: 2px solid var(--dns-chip-box-border);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--dns-chip-check-mark);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Chip ĐÃ CHỌN: nền teal đậm + chữ trắng + ô check trắng với dấu check teal. */
+/* .checked do main.js toggle; :has() là dự phòng khi JS chưa chạy. */
+#recordTypes label.checked,
+#recordTypes label:has(input:checked) {
+  background: var(--dns-chip-bg-checked);
+  border-color: var(--dns-chip-border-checked);
+  color: var(--dns-chip-text-checked);
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 102, 102, 0.25);
+}
+
+#recordTypes label.checked:hover,
+#recordTypes label:has(input:checked):hover {
+  background: var(--dns-chip-bg-checked-hover);
+  border-color: var(--dns-chip-border-checked);
+  color: var(--dns-chip-text-checked);
+}
+
+#recordTypes label.checked span::before,
+#recordTypes label:has(input:checked) span::before {
+  content: "\2713";
+  background: var(--dns-chip-check-bg);
+  border-color: var(--dns-chip-check-bg);
+}
+
+/* --- Layout tab DNS quanh bộ chọn (chỉ scope #tab-dns) --- */
+
+/* Hàng nhập domain + nút Check: input chiếm phần lớn, nút không bị ép nhỏ. */
+#tab-dns .dns-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+#tab-dns .dns-search-row .dns-input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+#tab-dns .dns-search-row .dns-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Chip đếm số record: nền teal nhạt + chữ teal đậm, đọc được ngay. */
+#dnsRecordCountChip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-teal-600, #008080);
+  background: var(--ui-accent-soft, #d9f2f2);
+  color: var(--color-teal-700, #006666);
+  font-weight: 700;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+/* Khu vực kết quả thoáng hơn, đầu mục không dính nút chuyển view. */
+#tab-dns .results-container {
+  margin-top: 16px;
+}
+
+#tab-dns .dns-section-head {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* Mobile: chip giữ tap target 44px, hàng nhập xếp dọc, nút full chiều rộng. */
+@media (max-width: 640px) {
+  #recordTypes {
+    gap: 8px;
+  }
+
+  #recordTypes label {
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 0.95rem;
+  }
+
+  #tab-dns .dns-search-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #tab-dns .dns-search-row .dns-input {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  #tab-dns .dns-search-row .dns-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  #recordTypes {
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #recordTypes label,
+  #recordTypes label span::before {
+    transition: none;
+  }
+}

@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All-Tool — Mẫu 08 Dark Glass</title>
+<style>
+:root{
+  --bg:#0b0c0e; --panel:#16181d; --panel2:#1c1f26; --panel3:#22262e;
+  --ink:#e8eaed; --muted:#9aa0a8; --faint:#6b7178;
+  --line:#2a2e35; --line2:#363b44;
+  --teal:#2dd4bf; --teal-d:#14b8a6; --teal-bg:rgba(45,212,191,.10);
+  --ok:#34d399; --warn:#fbbf24;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);font:14.5px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;}
+button{cursor:pointer;font:inherit;color:inherit}
+input{font:inherit;color:inherit}
+
+/* ---- top bar ---- */
+.topbar{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:10}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;letter-spacing:-.01em;white-space:nowrap}
+.logo-mark{width:30px;height:30px;border:1px solid var(--teal);border-radius:8px;display:grid;place-items:center;color:var(--teal);background:var(--teal-bg);flex:none}
+.logo-mark svg{width:17px;height:17px}
+.logo span em{color:var(--teal);font-style:normal}
+.topbar .tag{font-size:11px;color:var(--faint);letter-spacing:.12em;text-transform:uppercase;border:1px solid var(--line);border-radius:999px;padding:4px 10px;white-space:nowrap}
+.topbar .spacer{flex:1}
+.status{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);white-space:nowrap}
+.status i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+
+/* ---- layout ---- */
+.layout{display:grid;grid-template-columns:232px 1fr;min-height:calc(100vh - 59px)}
+.sidebar{border-right:1px solid var(--line);padding:18px 12px;background:var(--bg)}
+.sidebar h2{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:0 10px 10px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:8px;padding:9px 10px;font-size:14px;color:var(--muted)}
+.nav button svg{width:16px;height:16px;flex:none;opacity:.75}
+.nav button:hover{color:var(--ink);background:var(--panel)}
+.nav button.active{color:var(--teal);background:var(--panel);border-color:var(--line)}
+.nav button.active svg{opacity:1}
+.nav .count{margin-left:auto;font-size:11px;color:var(--faint);border:1px solid var(--line);border-radius:999px;padding:1px 7px}
+.side-foot{margin:18px 10px 0;padding:13px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:12.5px;color:var(--muted);line-height:1.6}
+.side-foot b{color:var(--ink)}
+
+main{padding:28px 32px 48px;min-width:0}
+.panel{display:none}
+.panel.active{display:block}
+.panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.panel-head h1{font-size:22px;font-weight:650;letter-spacing:-.02em}
+.panel-head p{color:var(--muted);font-size:13.5px;margin-top:4px;max-width:560px}
+.kicker{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--teal);font-weight:600;margin-bottom:6px}
+
+/* ---- work panel ---- */
+.work{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px}
+.work + .work{margin-top:16px}
+.work h2{font-size:13px;font-weight:600;letter-spacing:.04em;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.work h2 .dot{width:6px;height:6px;border-radius:50%;background:var(--teal)}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:7px}
+.input-row{display:flex;gap:10px}
+.input-row input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:11px 14px;font-size:15px;outline:none}
+.input-row input:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(45,212,191,.15)}
+.btn{background:var(--teal);color:#062723;border:0;border-radius:8px;padding:11px 22px;font-weight:650;font-size:14px;white-space:nowrap}
+.btn:hover{background:#5eead4}
+.btn-ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-weight:500}
+.btn-ghost:hover{border-color:var(--faint)}
+.btn-row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{background:var(--panel2);border:1px solid var(--line2);color:var(--muted);border-radius:999px;padding:6px 13px;font-size:13px}
+.chip:hover{border-color:var(--teal);color:var(--ink)}
+.chip.on{background:var(--teal-bg);border-color:var(--teal);color:var(--teal)}
+.chip.on::before{content:"✓ "}
+.toggle{display:inline-flex;background:var(--bg);border:1px solid var(--line2);border-radius:999px;padding:3px}
+.toggle button{border:0;background:none;padding:5px 14px;font-size:12.5px;color:var(--muted);border-radius:999px}
+.toggle button.on{background:var(--panel3);color:var(--ink)}
+.form-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* results */
+.result{margin-top:16px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.result-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:13px 16px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.result-head h3{font-size:14.5px;font-weight:600}
+.badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:rgba(52,211,153,.12);color:var(--ok);border:1px solid rgba(52,211,153,.35);white-space:nowrap}
+.badge.warn{background:rgba(251,191,36,.10);color:var(--warn);border-color:rgba(251,191,36,.35)}
+.badge.teal{background:var(--teal-bg);color:var(--teal);border-color:rgba(45,212,191,.35)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:600;text-align:left;padding:10px 16px;border-bottom:1px solid var(--line)}
+td{padding:11px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.rec{font-weight:700;color:var(--teal);white-space:nowrap}
+td.val{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:12.5px;word-break:break-all;color:#d6dae0}
+td .sub{display:block;color:var(--muted);font-size:12.5px;font-family:inherit}
+.result-foot{padding:11px 16px;font-size:12.5px;color:var(--muted);display:flex;gap:18px;flex-wrap:wrap;border-top:1px solid var(--line)}
+.result-foot b{color:var(--ink);font-weight:600}
+.example{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--teal);border:1px solid rgba(45,212,191,.4);background:var(--teal-bg);padding:3px 9px;border-radius:999px;font-weight:600}
+
+/* stat cards */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.stat .l{font-size:11.5px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.stat .v{font-size:21px;font-weight:700;margin-top:5px;letter-spacing:-.02em}
+.stat .v small{font-size:13px;color:var(--muted);font-weight:500}
+.stat .v.ok{color:var(--ok)} .stat .v.teal{color:var(--teal)}
+
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:16px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.step .n{font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--faint)}
+.step h4{font-size:13.5px;margin:7px 0 3px;font-weight:600}
+.step p{font-size:12px;color:var(--muted);line-height:1.5}
+.step.done{border-color:rgba(45,212,191,.4)} .step.done .n{color:var(--teal)}
+.step.now{border-color:var(--teal);background:var(--panel2)} .step.now .n{color:var(--teal)}
+.progress{height:4px;background:var(--panel2);border-radius:999px;margin-bottom:16px;overflow:hidden}
+.progress i{display:block;height:100%;width:40%;background:var(--teal);border-radius:999px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mini{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.mini h3{font-size:14.5px;font-weight:600;margin-bottom:5px}
+.mini p{color:var(--muted);font-size:13px;line-height:1.6}
+.mini .mono{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:12.5px;color:#d6dae0;word-break:break-all}
+footer{border-top:1px solid var(--line);padding:16px 32px;color:var(--faint);font-size:12.5px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+
+@media (max-width:820px){
+  .layout{grid-template-columns:1fr}
+  .sidebar{border-right:0;border-bottom:1px solid var(--line);padding:12px}
+  .nav{flex-direction:row;flex-wrap:wrap;gap:6px}
+  .nav button{width:auto;padding:7px 11px;font-size:13px}
+  .nav button svg{display:none}
+  .nav .count{display:none}
+  .side-foot{display:none}
+  main{padding:20px 16px 40px}
+  .topbar{padding:12px 16px;flex-wrap:wrap}
+  .topbar .tag{display:none}
+  .stats{grid-template-columns:1fr 1fr}
+  .steps{grid-template-columns:1fr}
+  .grid2{grid-template-columns:1fr}
+  .input-row{flex-direction:column}
+  .btn{width:100%;text-align:center}
+  th:nth-child(3),td:nth-child(3){display:none}
+  footer{padding:14px 16px}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg></span><span>All&#8209;Tool <em>/ network</em></span></div>
+  <span class="tag">Mẫu 08 &middot; Dark Glass</span>
+  <div class="spacer"></div>
+  <span class="status"><i></i> Resolver 8.8.8.8 &middot; online</span>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <h2>Công cụ &middot; 11</h2>
+    <nav class="nav" id="mainnav">
+      <button class="active" data-panel="dns"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>DNS Checker</button>
+      <button data-panel="bulk-dns"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16"/></svg>Bulk DNS</button>
+      <button data-panel="dns-history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>DNS History</button>
+      <button data-panel="host"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Host Check</button>
+      <button data-panel="email-auth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>Email Auth</button>
+      <button data-panel="mail-test"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>Mail Test</button>
+      <button data-panel="bulk-ssl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16M3 12h18"/></svg>Bulk SSL</button>
+      <button data-panel="ssl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z"/></svg>SSL Check</button>
+      <button data-panel="bundle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>SSL Bundle</button>
+      <button data-panel="decoder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"/></svg>SSL Decoder</button>
+      <button data-panel="free-ssl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 7.7l5.4-.8L12 2z"/></svg>SSL Miễn Phí <span class="count">Free</span></button>
+    </nav>
+    <div class="side-foot"><b>11 công cụ</b><br>DNS &middot; SSL &middot; Email &middot; Host.<br>Giao diện tĩnh — dữ liệu dưới đây là ví dụ.</div>
+  </aside>
+
+  <main>
+    <!-- DNS CHECKER -->
+    <section class="panel active" id="panel-dns">
+      <div class="panel-head">
+        <div><p class="kicker">DNS &middot; Tra cứu</p><h1>DNS Checker</h1><p>Hỏi thẳng máy chủ phân giải — xem tên miền trỏ về đâu, qua những bản ghi nào.</p></div>
+        <span class="badge teal">Ví dụ</span>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="l">Bản ghi A</div><div class="v">93.184.216.34</div></div>
+        <div class="stat"><div class="l">Resolver</div><div class="v teal">8.8.8.8 <small>/ 1.1.1.1</small></div></div>
+        <div class="stat"><div class="l">Thời gian tra</div><div class="v">42 <small>ms</small></div></div>
+        <div class="stat"><div class="l">DNSSEC</div><div class="v ok">Có chữ ký</div></div>
+      </div>
+
+      <div class="work">
+        <h2><span class="dot"></span>Tra cứu tên miền</h2>
+        <div class="field"><label for="dns-domain">Tên miền</label>
+          <div class="input-row"><input id="dns-domain" type="text" value="example.com" placeholder="vd: example.com"><button class="btn" type="button">Kiểm tra</button></div>
+          <div class="btn-row"><button class="btn btn-ghost" type="button">Xóa cache</button></div>
+        </div>
+      </div>
+
+      <div class="work">
+        <h2><span class="dot"></span>Loại bản ghi</h2>
+        <div class="form-head">
+          <div class="chips" id="dns-chips">
+            <button class="chip on" type="button">A</button><button class="chip" type="button">AAAA</button>
+            <button class="chip on" type="button">CNAME</button><button class="chip on" type="button">MX</button>
+            <button class="chip" type="button">TXT</button><button class="chip" type="button">NS</button>
+            <button class="chip" type="button">SOA</button><button class="chip" type="button">CAA</button>
+          </div>
+          <div class="toggle" id="detail-toggle">
+            <button class="on" type="button" data-mode="detail">Detail</button>
+            <button type="button" data-mode="basic">Basic</button>
+          </div>
+        </div>
+        <div class="result">
+          <div class="result-head"><h3>example.com</h3><span class="example">Ví dụ</span>&nbsp;<span class="badge">DNSSEC: có chữ ký</span></div>
+          <table><thead><tr><th>Bản ghi</th><th>Giá trị</th><th>TTL</th></tr></thead>
+          <tbody>
+            <tr><td class="rec">A</td><td class="val">93.184.216.34<span class="sub">IPv4 duy nhất, trỏ thẳng về máy chủ web</span></td><td>3600</td></tr>
+            <tr><td class="rec">AAAA</td><td class="val">2606:2800:220:1:248:1893:25c8:1946</td><td>3600</td></tr>
+            <tr><td class="rec">MX</td><td class="val">10 mail.example.com.<span class="sub">Ưu tiên 10 — máy chủ nhận thư chính</span></td><td>3600</td></tr>
+            <tr><td class="rec">TXT</td><td class="val">v=spf1 -all</td><td>3600</td></tr>
+            <tr><td class="rec">NS</td><td class="val">a.iana-servers.net.</td><td>172800</td></tr>
+          </tbody></table>
+          <div class="result-foot"><span>Resolver: <b>8.8.8.8</b> &middot; <b>1.1.1.1</b></span><span>Thời gian: <b>42 ms</b></span><span>Trạng thái: <b>trả lời đầy đủ</b></span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BULK DNS -->
+    <section class="panel" id="panel-bulk-dns">
+      <div class="panel-head"><div><p class="kicker">DNS &middot; Hàng loạt</p><h1>Bulk DNS</h1><p>Dán một danh sách tên miền, mỗi dòng một miền — tra cùng lúc cả loạt.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Danh sách tên miền</h2>
+        <div class="input-row"><input type="text" value="example.com, example.org" placeholder="vd: example.com"></div>
+        <div class="result"><div class="result-head"><h3>2 miền đã tra</h3><span class="badge">2 / 2 thành công</span></div>
+        <table><thead><tr><th>Tên miền</th><th>A</th><th>MX</th></tr></thead>
+        <tbody><tr><td class="val">example.com</td><td class="val">93.184.216.34</td><td class="val">mail.example.com.</td></tr>
+        <tr><td class="val">example.org</td><td class="val">93.184.216.34</td><td class="val">mail.example.org.</td></tr></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- DNS HISTORY -->
+    <section class="panel" id="panel-dns-history">
+      <div class="panel-head"><div><p class="kicker">DNS &middot; Lịch sử</p><h1>DNS History</h1><p>Xem bản ghi A của một miền đã đổi qua những địa chỉ nào theo thời gian.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Tên miền</h2>
+        <div class="input-row"><input type="text" value="example.com" placeholder="vd: example.com"><button class="btn" type="button">Kiểm tra</button></div>
+        <div class="result"><div class="result-head"><h3>example.com</h3><span class="badge">3 lần đổi IP</span></div>
+        <table><thead><tr><th>Thời gian</th><th>Địa chỉ IP</th><th>Ghi chú</th></tr></thead>
+        <tbody><tr><td>2025-11-02</td><td class="val">93.184.216.34</td><td>Hiện tại</td></tr>
+        <tr><td>2024-06-18</td><td class="val">93.184.216.35</td><td>Đổi máy chủ</td></tr>
+        <tr><td>2023-01-09</td><td class="val">93.184.215.10</td><td>Lần ghi đầu tiên</td></tr></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- HOST CHECK -->
+    <section class="panel" id="panel-host">
+      <div class="panel-head"><div><p class="kicker">Host &middot; Máy chủ</p><h1>Host Check</h1><p>Một địa chỉ IP thuộc về máy chủ nào, ở đâu, và tên ngược của nó là gì.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>IP hoặc tên miền</h2>
+        <div class="input-row"><input type="text" value="93.184.216.34" placeholder="vd: 93.184.216.34"><button class="btn" type="button">Kiểm tra</button></div>
+      </div>
+      <div class="grid2">
+        <div class="mini"><h3>Tên ngược (PTR)</h3><p class="mono">93.184.216.34 → —</p><p>Không có bản ghi PTR công khai cho địa chỉ này.</p></div>
+        <div class="mini"><h3>Vị trí &amp; mạng</h3><p class="mono">Edgecast / Hoa Kỳ</p><p>ASN 15133 · múi giờ UTC−8.</p></div>
+      </div>
+    </section>
+
+    <!-- EMAIL AUTH -->
+    <section class="panel" id="panel-email-auth">
+      <div class="panel-head"><div><p class="kicker">Email &middot; Xác thực</p><h1>Email Auth</h1><p>SPF, DKIM và DMARC — ba lớp xác thực giúp thư của miền không bị giả mạo.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Tên miền</h2>
+        <div class="input-row"><input type="text" value="example.com" placeholder="vd: example.com"><button class="btn" type="button">Kiểm tra</button></div>
+        <div class="result"><div class="result-head"><h3>example.com</h3><span class="badge">SPF đạt · DMARC đạt</span></div>
+        <table><thead><tr><th>Kiểm tra</th><th>Kết quả</th><th>Chi tiết</th></tr></thead>
+        <tbody><tr><td class="rec">SPF</td><td>Đạt</td><td class="val">v=spf1 -all</td></tr>
+        <tr><td class="rec">DKIM</td><td>Chưa có</td><td>Không tìm thấy selector mặc định</td></tr>
+        <tr><td class="rec">DMARC</td><td>Đạt</td><td class="val">v=DMARC1; p=none</td></tr></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- MAIL TEST -->
+    <section class="panel" id="panel-mail-test">
+      <div class="panel-head"><div><p class="kicker">Email &middot; Gửi thử</p><h1>Mail Test</h1><p>Gửi một thư thử qua SMTP của miền để xem máy chủ có nhận và chuyển đi không.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Gửi tới</h2>
+        <div class="input-row"><input type="text" value="test@example.com" placeholder="vd: test@example.com"><button class="btn" type="button">Gửi thư thử</button></div>
+        <div class="mini" style="margin-top:14px"><h3>Thư đã gửi — 250 OK</h3><p>Máy chủ mail.example.com nhận thư sau 1,2 giây, cổng 587, có STARTTLS. Mã theo dõi ví dụ: <span class="mono">MSG-2026-1201-001</span>.</p></div>
+      </div>
+    </section>
+
+    <!-- BULK SSL -->
+    <section class="panel" id="panel-bulk-ssl">
+      <div class="panel-head"><div><p class="kicker">SSL &middot; Hàng loạt</p><h1>Bulk SSL</h1><p>Kiểm tra hạn chứng chỉ của nhiều miền cùng lúc, sắp theo ngày hết hạn gần nhất.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Danh sách tên miền</h2>
+        <div class="input-row"><input type="text" value="example.com, example.org" placeholder="vd: example.com"></div>
+        <div class="result"><div class="result-head"><h3>2 miền</h3><span class="badge warn">1 sắp hết hạn</span></div>
+        <table><thead><tr><th>Tên miền</th><th>Còn lại</th><th>Hết hạn</th></tr></thead>
+        <tbody><tr><td class="val">example.com</td><td>56 ngày</td><td>26/01/2027</td></tr>
+        <tr><td class="val">example.org</td><td>12 ngày</td><td>13/12/2026</td></tr></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- SSL CHECK -->
+    <section class="panel" id="panel-ssl">
+      <div class="panel-head"><div><p class="kicker">SSL &middot; Chứng chỉ</p><h1>SSL Check</h1><p>Chứng chỉ của miền còn hạn không, do ai cấp, và cổng 443 có mở không.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="stats">
+        <div class="stat"><div class="l">Trạng thái</div><div class="v ok">Hợp lệ</div></div>
+        <div class="stat"><div class="l">Còn lại</div><div class="v teal">56 <small>ngày</small></div></div>
+        <div class="stat"><div class="l">Cổng 443</div><div class="v ok">Mở</div></div>
+        <div class="stat"><div class="l">TLS</div><div class="v">1.3</div></div>
+      </div>
+      <div class="work"><h2><span class="dot"></span>Tên miền</h2>
+        <div class="input-row"><input type="text" value="example.com" placeholder="vd: example.com"><button class="btn" type="button">Kiểm tra</button></div>
+        <div class="result"><div class="result-head"><h3>example.com — chứng chỉ hợp lệ</h3><span class="badge">Hợp lệ · 56 ngày còn lại · cổng 443 OK</span></div>
+        <table><thead><tr><th>Mục</th><th>Chi tiết</th><th></th></tr></thead>
+        <tbody>
+          <tr><td class="rec">Cấp bởi</td><td class="val">DigiCert Inc — TLS RSA SHA256 2020 CA1</td><td></td></tr>
+          <tr><td class="rec">Hết hạn</td><td>26/01/2027 (còn 56 ngày)</td><td></td></tr>
+          <tr><td class="rec">Cổng 443</td><td>Mở — bắt tay TLS 1.3 thành công</td><td></td></tr>
+          <tr><td class="rec">Chuỗi tin cậy</td><td>Đầy đủ, trình duyệt tin tưởng</td><td></td></tr>
+        </tbody></table>
+        <div class="result-foot"><span>TLS: <b>1.3</b></span><span>Thuật toán: <b>RSA 2048</b></span><span>OCSP: <b>tốt</b></span></div></div>
+      </div>
+    </section>
+
+    <!-- SSL BUNDLE -->
+    <section class="panel" id="panel-bundle">
+      <div class="panel-head"><div><p class="kicker">SSL &middot; Gói chứng chỉ</p><h1>SSL Bundle</h1><p>Tải về gói chứng chỉ đầy đủ — kèm khóa riêng và chuỗi trung gian, đóng gói PFX.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Tên miền đã có chứng chỉ</h2>
+        <div class="input-row"><input type="text" value="example.com" placeholder="vd: example.com"><button class="btn" type="button">Tạo gói PFX</button></div>
+        <div class="mini" style="margin-top:14px"><h3>Gói đã sẵn sàng — example.com.pfx</h3><p>Chứa chứng chỉ + khóa riêng + chuỗi trung gian. Mật khẩu mặc định ví dụ: <span class="mono">123456</span> — hãy đổi sau khi tải về.</p></div>
+      </div>
+    </section>
+
+    <!-- SSL DECODER -->
+    <section class="panel" id="panel-decoder">
+      <div class="panel-head"><div><p class="kicker">SSL &middot; Đọc chứng chỉ</p><h1>SSL Decoder</h1><p>Dán chứng chỉ PEM vào đây để đọc: ai cấp, cho miền nào, hạn tới bao giờ.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="work"><h2><span class="dot"></span>Chứng chỉ PEM</h2>
+        <div class="input-row"><input type="text" value="-----BEGIN CERTIFICATE-----" placeholder="vd: -----BEGIN CERTIFICATE-----"></div>
+        <div class="result"><div class="result-head"><h3>Chứng chỉ đã giải mã</h3><span class="badge">Hợp lệ</span></div>
+        <table><thead><tr><th>Trường</th><th>Giá trị</th><th></th></tr></thead>
+        <tbody><tr><td class="rec">Chủ thể</td><td class="val">CN=example.com</td><td></td></tr>
+        <tr><td class="rec">Cấp bởi</td><td class="val">DigiCert Inc</td><td></td></tr>
+        <tr><td class="rec">Hiệu lực</td><td>01/01/2026 – 26/01/2027</td><td></td></tr></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- SSL MIỄN PHÍ -->
+    <section class="panel" id="panel-free-ssl">
+      <div class="panel-head"><div><p class="kicker">SSL &middot; Miễn phí</p><h1>SSL Miễn Phí</h1><p>Cấp chứng chỉ Let&rsquo;s Encrypt trong năm bước — không cần thẻ, gia hạn tự động.</p></div><span class="badge teal">Ví dụ</span></div>
+      <div class="progress"><i></i></div>
+      <div class="steps">
+        <div class="step done"><div class="n">BƯỚC 01</div><h4>Nhập Domain</h4><p>example.com đã nhập xong.</p></div>
+        <div class="step done"><div class="n">BƯỚC 02</div><h4>Xác thực</h4><p>Đã xác minh quyền sở hữu miền.</p></div>
+        <div class="step now"><div class="n">BƯỚC 03</div><h4>Pre-check</h4><p>Đang kiểm tra cổng 80 &amp; DNS.</p></div>
+        <div class="step"><div class="n">BƯỚC 04</div><h4>Nhận Cert</h4><p>Cấp chứng chỉ 90 ngày.</p></div>
+        <div class="step"><div class="n">BƯỚC 05</div><h4>Hoàn tất</h4><p>Tải chứng chỉ &amp; khóa riêng.</p></div>
+      </div>
+      <div class="work"><h2><span class="dot"></span>Tên miền cần cấp chứng chỉ</h2>
+        <div class="input-row"><input type="text" value="example.com" placeholder="vd: example.com"><button class="btn" type="button">Bắt đầu cấp</button></div>
+        <div class="mini" style="margin-top:14px"><h3>Bước 3 — Pre-check đang chạy</h3><p>Cổng 80 mở, bản ghi A trỏ đúng máy chủ. Khi xong, chứng chỉ sẽ có hạn 90 ngày, tự gia hạn trước 30 ngày.</p></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer><span>All-Tool · Mẫu 08 Dark Glass — giao diện tĩnh để xem xét.</span><span>08 / 10 mẫu</span></footer>
+
+<script>
+// Chỉ tab chuyển nội dung + chip chọn/bỏ chọn (theo phạm vi đã chốt).
+document.querySelectorAll('#mainnav button').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    document.querySelectorAll('#mainnav button').forEach(function(b){ b.classList.remove('active'); });
+    btn.classList.add('active');
+    document.querySelectorAll('.panel').forEach(function(p){ p.classList.remove('active'); });
+    var panel = document.getElementById('panel-' + btn.dataset.panel);
+    if (panel) panel.classList.add('active');
+    window.scrollTo({top: 0});
+  });
+});
+document.querySelectorAll('#dns-chips .chip').forEach(function(chip){
+  chip.addEventListener('click', function(){ chip.classList.toggle('on'); });
+});
+document.querySelectorAll('#detail-toggle button').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    document.querySelectorAll('#detail-toggle button').forEach(function(b){ b.classList.remove('on'); });
+    btn.classList.add('on');
+  });
+});
+</script>
+</body>
+</html>

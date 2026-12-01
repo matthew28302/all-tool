@@ -23,14 +23,21 @@ from urllib import parse as urlparse
 from urllib import request as urlrequest
 
 DEFAULT_TIMEOUT = 12
-WHOIS_CACHE_TTL_SECONDS = int(os.environ.get('WHOIS_CACHE_TTL_SECONDS', '15'))
+WHOIS_CACHE_TTL_SECONDS = int(os.environ.get('WHOIS_CACHE_TTL_SECONDS', '3600'))  # P3-22: 15s quá ngắn, dội nguồn; WHOIS thay đổi chậm nên cache 1 giờ
 WHOIS_NET_VN_URL = "https://www.whois.net.vn/whois.php?domain={domain}&act=getwhois"
 WHOIS_CHECK_URL = "https://whois.pavietnam.net/check/{domain}/"
 WHOIS_API_URL = "https://whois.pavietnam.net/whois.php"
 VNNIC_WHOIS_URL = "https://whois.nic.vn/whois?domain={domain}"
 RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
 RDAP_TIMEOUT = 8
-WHOIS_SOCKET_TIMEOUT = 8
+WHOIS_SOCKET_TIMEOUT = 5
+# Tổng ngân sách cho toàn bộ chuỗi fallback (whois.net.vn -> RDAP -> port 43 -> trang PA):
+# mỗi bước chỉ được dùng phần ngân sách còn lại, hết ngân sách thì dừng và trả kết quả từng phần.
+WHOIS_TOTAL_BUDGET_SECONDS = 20
+WHOIS_NET_VN_TIMEOUT = 4
+WHOIS_SCRAPE_TIMEOUT = 5
+WHOIS_API_TIMEOUT = 4
+WHOIS_VNNIC_TIMEOUT = 4
 
 _CACHE_LOCK = threading.Lock()
 _WHOIS_CACHE: dict[str, tuple[float, WhoisResult]] = {}
@@ -38,13 +45,27 @@ _RDAP_SERVICES: Optional[dict[str, list[str]]] = None
 _RDAP_LOCK = threading.Lock()
 
 
-def _rdap_services() -> dict[str, list[str]]:
+def _time_left(deadline: float) -> float:
+    return deadline - time.monotonic()
+
+
+def _step_timeout(deadline: float, cap: float) -> float:
+    """Timeout cho một bước: không vượt quá cap của bước và phần ngân sách còn lại."""
+    return max(0.0, min(cap, _time_left(deadline)))
+
+
+def _rdap_services(deadline: Optional[float] = None) -> dict[str, list[str]]:
     global _RDAP_SERVICES
     with _RDAP_LOCK:
         if _RDAP_SERVICES is not None:
             return _RDAP_SERVICES
+        timeout = RDAP_TIMEOUT
+        if deadline is not None:
+            timeout = _step_timeout(deadline, RDAP_TIMEOUT)
+        if timeout <= 0:
+            return {}
         try:
-            payload, err = fetch_json_url(RDAP_BOOTSTRAP_URL, RDAP_TIMEOUT)
+            payload, err = fetch_json_url(RDAP_BOOTSTRAP_URL, timeout)
             services: dict[str, list[str]] = {}
             if not err and isinstance(payload, dict):
                 for service in payload.get('services', []):
@@ -88,6 +109,8 @@ class WhoisResult:
     name_servers: list[str]
     raw_html: Optional[str]
     errors: list[str]
+    # Ghi chú khi tra cứu dừng giữa chừng vì hết ngân sách thời gian (kết quả từng phần).
+    note: Optional[str] = None
 
 
 def to_ascii_domain(domain: str) -> str:
@@ -137,6 +160,8 @@ def fetch_html(url: str, timeout: int = DEFAULT_TIMEOUT) -> tuple[Optional[str],
         return None, f"HTTP error: {exc.code}"
     except urlerror.URLError as exc:
         return None, f"Network error: {exc}"
+    except TimeoutError:
+        return None, 'Hết thời gian chờ tải trang tra cứu'
 
 
 def fetch_vnnic(domain: str, timeout: int = DEFAULT_TIMEOUT) -> tuple[Optional[str], Optional[str]]:
@@ -177,6 +202,8 @@ def fetch_json(
         return None, f"HTTP error (whois.php): {exc.code}"
     except urlerror.URLError as exc:
         return None, f"Network error (whois.php): {exc}"
+    except TimeoutError:
+        return None, 'Hết thời gian chờ API whois.php'
 
     try:
         data = json.loads(body)
@@ -425,12 +452,18 @@ def _whois_server_for_domain(ascii_domain: str) -> Optional[str]:
     return known.get(tld)
 
 
-def lookup_whois_socket(domain: str, server: str) -> tuple[Optional[WhoisResult], Optional[str]]:
+def lookup_whois_socket(domain: str, server: str, timeout: float = WHOIS_SOCKET_TIMEOUT) -> tuple[Optional[WhoisResult], Optional[str]]:
+    started = time.monotonic()
+    chunks: list[bytes] = []
     try:
-        with socket.create_connection((server, 43), timeout=WHOIS_SOCKET_TIMEOUT) as conn:
+        with socket.create_connection((server, 43), timeout=timeout) as conn:
             conn.sendall((domain + '\r\n').encode('ascii'))
-            chunks = []
             while True:
+                # Mỗi lần recv chỉ chờ phần ngân sách còn lại, tránh máy chủ nhả từng byte kéo dài tổng thời gian.
+                remaining = timeout - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise socket.timeout('Hết thời gian chờ WHOIS port 43')
+                conn.settimeout(remaining)
                 chunk = conn.recv(4096)
                 if not chunk:
                     break
@@ -442,23 +475,29 @@ def lookup_whois_socket(domain: str, server: str) -> tuple[Optional[WhoisResult]
             return None, 'Empty WHOIS response'
         return parse_whois_text(domain, f'whois://{server}/{domain}', text), None
     except Exception as exc:
+        if chunks:
+            text = b''.join(chunks).decode('utf-8', errors='replace')
+            if text.strip():
+                return parse_whois_text(domain, f'whois://{server}/{domain}', text), None
         return None, str(exc)
 
 
 def parse_whois_text(domain: str, source_url: str, text: str) -> WhoisResult:
     def field(*labels: str) -> Optional[str]:
         for line in text.splitlines():
+            stripped = line.strip()
             for label in labels:
-                if line.lower().startswith(label.lower() + ':'):
-                    value = line.split(':', 1)[1].strip()
+                if stripped.lower().startswith(label.lower() + ':'):
+                    value = stripped.split(':', 1)[1].strip()
                     if value and not value.lower().startswith('%'):
                         return value
         return None
-    statuses = [line.split(':', 1)[1].strip() for line in text.splitlines() if line.lower().startswith('domain status:')]
+    statuses = [line.strip().split(':', 1)[1].strip() for line in text.splitlines() if line.strip().lower().startswith('domain status:')]
     nameservers = []
     for line in text.splitlines():
-        if line.lower().startswith(('name server:', 'nameserver:')):
-            nameservers.append(line.split(':', 1)[1].strip().rstrip('.'))
+        stripped = line.strip()
+        if stripped.lower().startswith(('name server:', 'nameserver:')):
+            nameservers.append(stripped.split(':', 1)[1].strip().rstrip('.'))
     return WhoisResult(
         domain=domain, source_url=source_url,
         status_line=', '.join(statuses) or field('status'),
@@ -519,6 +558,21 @@ def fetch_whois_net_vn(domain: str, timeout: int = DEFAULT_TIMEOUT) -> tuple[Opt
     ), None
 
 
+def _budget_note(step: str) -> str:
+    return (f"Đã hết ngân sách {WHOIS_TOTAL_BUDGET_SECONDS} giây cho tra cứu WHOIS nên dừng ở bước {step}; "
+            "kết quả chỉ gồm phần tra được tới lúc đó, vui lòng thử lại sau.")
+
+
+def _partial_result(domain: str, source_url: str, note: str) -> WhoisResult:
+    return WhoisResult(
+        domain=domain, source_url=source_url, status_line=None, creation_date=None,
+        expiry_date=None, delete_state_date=None, free_date=None, registrant_name=None,
+        registrar_name=None, registrar_iana_id=None, registrar_abuse_contact_email=None,
+        registrar_abuse_contact_phone=None, domain_status=None, registry_lock=None,
+        name_servers=[], raw_html=None, errors=[], note=note,
+    )
+
+
 def lookup_domain(domain: str, include_html: bool) -> WhoisResult:
     ascii_domain = to_ascii_domain(domain)
     source_url = WHOIS_CHECK_URL.format(domain=urlparse.quote(ascii_domain))
@@ -530,42 +584,58 @@ def lookup_domain(domain: str, include_html: bool) -> WhoisResult:
             return cached
         return replace(cached, raw_html=None)
 
-    net_vn_result, net_vn_error = fetch_whois_net_vn(ascii_domain, DEFAULT_TIMEOUT)
+    deadline = time.monotonic() + WHOIS_TOTAL_BUDGET_SECONDS
+
+    net_vn_result, net_vn_error = fetch_whois_net_vn(ascii_domain, _step_timeout(deadline, WHOIS_NET_VN_TIMEOUT))
     if net_vn_result:
         if not include_html:
             net_vn_result.raw_html = None
         _cache_set(cache_key, net_vn_result)
         return net_vn_result
 
+    if _time_left(deadline) <= 0:
+        return _partial_result(ascii_domain, source_url, _budget_note('whois.net.vn'))
+
     tld = ascii_domain.rsplit('.', 1)[-1].lower()
-    rdap_urls = _rdap_services().get(tld, [])
+    rdap_urls = _rdap_services(deadline).get(tld, [])
     for base_url in rdap_urls:
+        if _time_left(deadline) <= 0:
+            break
         rdap_url = f'{base_url.rstrip("/")}/domain/{urlparse.quote(ascii_domain)}'
-        payload, rdap_err = fetch_json_url(rdap_url, RDAP_TIMEOUT)
+        payload, rdap_err = fetch_json_url(rdap_url, _step_timeout(deadline, RDAP_TIMEOUT))
         if payload:
             result = parse_rdap(ascii_domain, rdap_url, payload)
             _cache_set(cache_key, result)
             return result
 
+    if _time_left(deadline) <= 0:
+        return _partial_result(ascii_domain, source_url, _budget_note('RDAP'))
+
     whois_server = _whois_server_for_domain(ascii_domain)
     if whois_server:
-        socket_result, socket_err = lookup_whois_socket(ascii_domain, whois_server)
+        socket_result, socket_err = lookup_whois_socket(ascii_domain, whois_server, _step_timeout(deadline, WHOIS_SOCKET_TIMEOUT))
         if socket_result:
             _cache_set(cache_key, socket_result)
             return socket_result
 
+    if _time_left(deadline) <= 0:
+        return _partial_result(ascii_domain, source_url, _budget_note('WHOIS port 43'))
+
     if tld == 'vn':
         vnnic_url = VNNIC_WHOIS_URL.format(domain=urlparse.quote(ascii_domain))
-        vnnic_text, vnnic_err = fetch_vnnic(ascii_domain, WHOIS_SOCKET_TIMEOUT)
+        vnnic_text, vnnic_err = fetch_vnnic(ascii_domain, _step_timeout(deadline, WHOIS_VNNIC_TIMEOUT))
         if vnnic_text and len(vnnic_text.strip()) > 20:
             result = parse_whois_text(ascii_domain, vnnic_url, vnnic_text)
             _cache_set(cache_key, result)
             return result
 
-    page_html, err = fetch_html(source_url)
+    if _time_left(deadline) <= 0:
+        return _partial_result(ascii_domain, source_url, _budget_note('trang tra cứu PA'))
+
+    page_html, err = fetch_html(source_url, _step_timeout(deadline, WHOIS_SCRAPE_TIMEOUT))
 
     if err:
-        return WhoisResult(
+        error_result = WhoisResult(
             domain=ascii_domain,
             source_url=source_url,
             status_line=None,
@@ -584,6 +654,9 @@ def lookup_domain(domain: str, include_html: bool) -> WhoisResult:
             raw_html=None,
             errors=[err if 'anti-bot' in err else 'WHOIS source temporarily unavailable'],
         )
+        if _time_left(deadline) <= 0:
+            error_result.note = _budget_note('trang tra cứu PA')
+        return error_result
 
     result = parse_pavietnam_html(ascii_domain, source_url, page_html)
 
@@ -595,18 +668,22 @@ def lookup_domain(domain: str, include_html: bool) -> WhoisResult:
 
     token = _extract_token(page_html)
     if token:
-        payload, api_err = fetch_json(
-            WHOIS_API_URL,
-            {
-                "domain": ascii_domain,
-                "cmd": "registrarinfo",
-                "token": token,
-            },
-        )
-        if api_err:
-            result.errors.append(api_err)
-        elif payload:
-            apply_registrarinfo_payload(result, payload)
+        if _time_left(deadline) <= 0:
+            result.note = _budget_note('API registrarinfo')
+        else:
+            payload, api_err = fetch_json(
+                WHOIS_API_URL,
+                {
+                    "domain": ascii_domain,
+                    "cmd": "registrarinfo",
+                    "token": token,
+                },
+                timeout=_step_timeout(deadline, WHOIS_API_TIMEOUT),
+            )
+            if api_err:
+                result.errors.append(api_err)
+            elif payload:
+                apply_registrarinfo_payload(result, payload)
     else:
         result.errors.append("Could not extract token from check page")
     if not include_html:
@@ -668,6 +745,9 @@ def print_text_output(result: WhoisResult) -> None:
         for err in result.errors:
             print(f"- {err}")
 
+    if result.note:
+        print(f"\nGhi chú: {result.note}")
+
 
 def print_json_output(result: WhoisResult) -> None:
     payload = {
@@ -688,6 +768,7 @@ def print_json_output(result: WhoisResult) -> None:
         "name_servers": result.name_servers,
         "raw_html": result.raw_html,
         "errors": result.errors,
+        "note": result.note,
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
