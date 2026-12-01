@@ -17,9 +17,23 @@ TMPDIR_DIR="$PWD/.tmp"
 mkdir -p "$TMPDIR_DIR" || { echo "run_server.sh: LỖI: không tạo được $TMPDIR_DIR" >&2; exit 1; }
 export TMPDIR="$TMPDIR_DIR"
 
-PORT=2803
-HOST=127.0.0.1
-VENV_WAITRESS="$PWD/.venv-test/bin/waitress-serve"
+# Render (và PaaS khác) cấp PORT qua env và yêu cầu nghe 0.0.0.0;
+# local không có PORT thì giữ 127.0.0.1:2803 như cũ.
+# (Phải kiểm tra PORT trước khi gán mặc định, không thì env bị ghi đè.)
+if [ -n "${PORT:-}" ]; then
+    HOST="${HOST:-0.0.0.0}"
+else
+    PORT=2803
+    HOST="${HOST:-127.0.0.1}"
+fi
+# Tìm waitress theo thứ tự: venv local (.venv-test) -> venv Render (.venv)
+# -> waitress-serve trên PATH. Render không có .venv-test nên trước đây
+# script chết ở bước này (deploy 01/12/2026).
+WAITRESS_BIN=""
+for cand in "$PWD/.venv-test/bin/waitress-serve" "$PWD/.venv/bin/waitress-serve"; do
+    if [ -x "$cand" ]; then WAITRESS_BIN="$cand"; break; fi
+done
+if [ -z "$WAITRESS_BIN" ]; then WAITRESS_BIN="$(command -v waitress-serve || true)"; fi
 LOG_FILE="$PWD/server.log"
 START_TIMEOUT=20   # giây chờ /ping 200 sau khi start
 KILL_TIMEOUT=10    # giây chờ tiến trình cũ thoát sau SIGTERM
@@ -50,7 +64,8 @@ is_our_server() {
     tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qE 'waitress-serve|app:app'
 }
 
-[ -x "$VENV_WAITRESS" ] || fail "không thấy $VENV_WAITRESS (venv chưa đúng?)"
+[ -n "$WAITRESS_BIN" ] && [ -x "$WAITRESS_BIN" ] \
+    || fail "không thấy waitress-serve (thử .venv-test/bin, .venv/bin, hoặc PATH — venv chưa đúng?)"
 
 OLD_PID=$(port_pid)
 if [ -n "$OLD_PID" ]; then
@@ -85,7 +100,7 @@ echo "run_server.sh: start waitress $HOST:$PORT (log: server.log)..."
 # Đóng các fd thừa (3-9) khi start waitress: nếu tiến trình cha (vd watchdog.sh)
 # đang giữ fd lock (fd 9 = watchdog.lock), waitress sẽ thừa hưởng và giữ
 # lock mãi, làm mọi lần watchdog sau đó đều bị skip. Đóng fd chưa mở là an toàn.
-nohup "$VENV_WAITRESS" --host="$HOST" --port="$PORT" --threads=16 app:app \
+nohup "$WAITRESS_BIN" --host="$HOST" --port="$PORT" --threads=16 app:app \
     >>"$LOG_FILE" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 NEW_PID=$!
 disown "$NEW_PID" 2>/dev/null || true
@@ -95,7 +110,7 @@ waited=0
 while [ "$waited" -lt "$START_TIMEOUT" ]; do
     if kill -0 "$NEW_PID" 2>/dev/null \
        && [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
-               "http://$HOST:$PORT/ping" 2>/dev/null)" = "200" ]; then
+               "http://127.0.0.1:$PORT/ping" 2>/dev/null)" = "200" ]; then
         echo "run_server.sh: OK — server đang chạy, PID $NEW_PID, /ping 200"
         exit 0
     fi
