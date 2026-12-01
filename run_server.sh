@@ -22,6 +22,7 @@ export TMPDIR="$TMPDIR_DIR"
 # (Phải kiểm tra PORT trước khi gán mặc định, không thì env bị ghi đè.)
 if [ -n "${PORT:-}" ]; then
     HOST="${HOST:-0.0.0.0}"
+    RENDER_MODE=1
 else
     PORT=2803
     HOST="${HOST:-127.0.0.1}"
@@ -95,6 +96,15 @@ while [ -n "$(port_pid)" ] && [ "$waited" -lt "$KILL_TIMEOUT" ]; do
     sleep 1; waited=$((waited + 1))
 done
 [ -n "$(port_pid)" ] && fail "port $PORT vẫn chưa trống sau ${KILL_TIMEOUT}s"
+
+if [ -n "${RENDER_MODE:-}" ]; then
+    echo "run_server.sh: start waitress $HOST:$PORT (foreground — giữ process cho Render, log ra stdout)..."
+    # exec thay shell bằng waitress: start command KHÔNG được thoát.
+    # (Bản trước nohup + exit 0 nên Render báo "Application exited early"
+    # rồi restart instance liên tục, dù /ping đã 200.)
+    exec "$WAITRESS_BIN" --host="$HOST" --port="$PORT" --threads=16 app:app \
+        3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+fi
 
 echo "run_server.sh: start waitress $HOST:$PORT (log: server.log)..."
 # Đóng các fd thừa (3-9) khi start waitress: nếu tiến trình cha (vd watchdog.sh)
