@@ -20,11 +20,28 @@ from app import (
 
 def test_validate_domain_format_rejects_garbage():
     import pytest
-    for bad in ('!!!bad!!!', 'not-a-domain', 'a..b.com', '-bad-.com', 'a' * 64 + '.com'):
+    for bad in ('!!!bad!!!', 'not-a-domain', 'a..b.com', 'a' * 64 + '.com'):
         with pytest.raises(ValueError):
             _validate_domain_format(bad)
     assert _validate_domain_format('google.com') == 'google.com'
     assert _validate_domain_format('https://example.com/path') == 'example.com'
+    # 02/12: KHÔNG chặn ký tự — tool check bản ghi, để DNS trả lời.
+    # Label gạch dưới (token ACME/_dmarc/DKIM), domain có dấu (IDN) và
+    # gạch ngang đầu/cuối label đều được chấp nhận.
+    assert _validate_domain_format('_3839b924be0062dbd76b5abbda67240a.phapluatcapital.vn') == '_3839b924be0062dbd76b5abbda67240a.phapluatcapital.vn'
+    assert _validate_domain_format('_dmarc.example.com') == '_dmarc.example.com'
+    assert _validate_domain_format('s1._domainkey.example.com') == 's1._domainkey.example.com'
+    assert _validate_domain_format('münchen.de') == 'münchen.de'
+    assert _validate_domain_format('-bad-.com') == '-bad-.com'
+
+
+def test_host_to_ascii_idn_20261202():
+    # DoH cần tên ASCII: domain có dấu → punycode; gạch dưới/ASCII giữ nguyên.
+    from app import _host_to_ascii
+    assert _host_to_ascii('münchen.de') == 'xn--mnchen-3ya.de'
+    assert _host_to_ascii('việt-nam.vn') == 'xn--vit-nam-zv4c.vn'
+    assert _host_to_ascii('_3839b924be0062dbd76b5abbda67240a.phapluatcapital.vn') == '_3839b924be0062dbd76b5abbda67240a.phapluatcapital.vn'
+    assert _host_to_ascii('google.com') == 'google.com'
 
 
 def test_normalize_identifier_label_before_idna_F10():

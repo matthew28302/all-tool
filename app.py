@@ -1481,7 +1481,11 @@ def _normalize_domain_input(domain: str) -> str:
 def _validate_domain_format(domain: str) -> str:
     """E4: validate FQDN sau khi normalize. Trả domain đã chuẩn hoá, hoặc
     raise ValueError với thông báo rõ (thay vì đem đi query rồi lookup_error).
-    Dùng chung cho check-dns / basic / bulk / history / email-auth / ssl."""
+    Dùng chung cho check-dns / basic / bulk / history / email-auth / ssl.
+    CHỈ chặn lỗi cấu trúc (rỗng, quá dài, sai dấu chấm, label rỗng/dài) —
+    KHÔNG chặn ký tự: tool để check bản ghi nên để DNS trả lời. Label gạch
+    dưới (_dmarc, _acme-challenge, token ACME...) và domain có dấu (IDN)
+    đều hợp lệ trong DNS (02/12)."""
     domain = _normalize_domain_input(domain)
     if not domain:
         raise ValueError('Domain is required')
@@ -1497,10 +1501,6 @@ def _validate_domain_format(domain: str) -> str:
             raise ValueError(f'Domain không hợp lệ (label rỗng): {domain}')
         if len(label) > 63:
             raise ValueError(f'Label quá dài ({len(label)} ký tự, tối đa 63): {label}')
-        if label.startswith('-') or label.endswith('-'):
-            raise ValueError(f'Dấu gạch ngang sai vị trí trong label: {label}')
-        if not re.fullmatch(r'[a-z0-9-]+', label):
-            raise ValueError(f'Ký tự không hợp lệ trong domain: {domain}')
     return domain
 
 
@@ -1554,7 +1554,8 @@ def build_dns_basic_result(domain: str, record_types: List[str], include_dnssec:
             if udp_status == 'success':
                 return record_type, {"status": "success", "records": udp_answers}
 
-            resp = _DOH_HTTP.get(url, params={'name': domain, 'type': record_type}, timeout=3)
+            # DoH: tên phải là ASCII (punycode) — domain có dấu gửi thô bị 400.
+            resp = _DOH_HTTP.get(url, params={'name': _host_to_ascii(domain), 'type': record_type}, timeout=3)
             if resp.status_code != 200:
                 # DoH không trả lời được: lỗi tra cứu, KHÔNG phải "no_record".
                 return record_type, {"status": "lookup_error", "records": [],
@@ -3850,7 +3851,7 @@ def _doh_nxdomain(domain: str):
     try:
         resp = _DOH_HTTP.get(
             "https://dns.google/resolve",
-            params={'name': domain, 'type': 'A'}, timeout=3)
+            params={'name': _host_to_ascii(domain), 'type': 'A'}, timeout=3)
         if resp.status_code != 200:
             return None
         j = resp.json() or {}
@@ -4357,7 +4358,7 @@ def api_check_host():
             try:
                 resp = _DOH_HTTP.get(
                     "https://dns.google/resolve",
-                    params={'name': name, 'type': rtype}, timeout=3)
+                    params={'name': _host_to_ascii(name), 'type': rtype}, timeout=3)
                 if resp.status_code != 200:
                     return None
                 answers = (resp.json() or {}).get('Answer') or []
@@ -5444,7 +5445,7 @@ def _resolve_caa_records(domain: str) -> tuple:
     try:
         resp = _DOH_HTTP.get(
             "https://dns.google/resolve",
-            params={"name": domain, "type": "CAA"},
+            params={"name": _host_to_ascii(domain), "type": "CAA"},
             timeout=2.5
         )
         if resp.status_code == 200:
@@ -5693,7 +5694,7 @@ def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> t
     # Fallback DoH
     try:
         resp = _DOH_HTTP.get("https://dns.google/resolve",
-                             params={"name": dns_name, "type": "TXT"}, timeout=3)
+                             params={"name": _host_to_ascii(dns_name), "type": "TXT"}, timeout=3)
         if resp.status_code == 200:
             data = resp.json()
             if data.get('Status') in (0, 3):

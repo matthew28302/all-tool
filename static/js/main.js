@@ -80,6 +80,9 @@
 
         // E4: validate định dạng domain phía client (cùng quy tắc với backend
         // _validate_domain_format) — báo ngay, không round-trip server.
+        // Chỉ chặn lỗi cấu trúc; KHÔNG chặn ký tự (02/12): tool để check bản
+        // ghi nên để DNS trả lời — label gạch dưới (_dmarc, token ACME...)
+        // và domain có dấu (IDN) đều hợp lệ trong DNS.
         function validateDomainFormat(value) {
             const domain = String(value || '').trim().toLowerCase()
                 .replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
@@ -91,8 +94,6 @@
             for (const label of labels) {
                 if (!label) return 'Domain không hợp lệ (label rỗng): ' + domain;
                 if (label.length > 63) return 'Label quá dài (tối đa 63 ký tự): ' + label;
-                if (label.startsWith('-') || label.endsWith('-')) return 'Dấu gạch ngang sai vị trí trong label: ' + label;
-                if (!/^[a-z0-9-]+$/.test(label)) return 'Ký tự không hợp lệ trong domain: ' + domain;
             }
             return null;
         }
