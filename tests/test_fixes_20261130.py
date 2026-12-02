@@ -33,6 +33,15 @@ def test_validate_domain_format_rejects_garbage():
     assert _validate_domain_format('s1._domainkey.example.com') == 's1._domainkey.example.com'
     assert _validate_domain_format('münchen.de') == 'münchen.de'
     assert _validate_domain_format('-bad-.com') == '-bad-.com'
+    # 02/12: dấu chấm cuối (FQDN example.com.) hợp lệ trong DNS — bỏ đi
+    # như dnschecker/dig; '..' và chấm đầu vẫn bị chặn.
+    assert _validate_domain_format('example.com.') == 'example.com'
+    assert _validate_domain_format('_3839b924be0062dbd76b5abbda67240a.phapluatcapital.vn.') == '_3839b924be0062dbd76b5abbda67240a.phapluatcapital.vn'
+    import pytest as _pt
+    with _pt.raises(ValueError):
+        _validate_domain_format('.example.com')
+    with _pt.raises(ValueError):
+        _validate_domain_format('example.com..')
 
 
 def test_host_to_ascii_idn_20261202():

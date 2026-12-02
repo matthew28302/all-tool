@@ -84,8 +84,11 @@
         // ghi nên để DNS trả lời — label gạch dưới (_dmarc, token ACME...)
         // và domain có dấu (IDN) đều hợp lệ trong DNS.
         function validateDomainFormat(value) {
-            const domain = String(value || '').trim().toLowerCase()
+            let domain = String(value || '').trim().toLowerCase()
                 .replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
+            // Dấu chấm cuối (example.com.) hợp lệ trong DNS — bỏ đi như
+            // các tool online (dnschecker/dig); '..' thì giữ để chặn sau.
+            if (domain.endsWith('.') && !domain.endsWith('..')) domain = domain.slice(0, -1);
             if (!domain) return 'Vui lòng nhập tên miền.';
             if (domain.length > 253) return 'Domain quá dài (tối đa 253 ký tự).';
             if (!domain.includes('.')) return 'Domain không hợp lệ (phải là FQDN, vd example.com): ' + domain;

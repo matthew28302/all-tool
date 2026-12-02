@@ -1475,6 +1475,11 @@ def _normalize_domain_input(domain: str) -> str:
     domain = (domain or '').strip().lower()
     domain = domain.replace('http://', '').replace('https://', '')
     domain = domain.split('/')[0].split(':')[0]
+    # Dấu chấm cuối (FQDN dạng example.com.) hợp lệ trong DNS — bỏ đi để
+    # các bước sau làm việc với dạng thường (dnschecker/dig đều chấp nhận
+    # và tự bỏ dấu chấm này). '..' thì KHÔNG bỏ, để validate chặn sau.
+    if domain.endswith('.') and not domain.endswith('..'):
+        domain = domain[:-1]
     return domain
 
 
