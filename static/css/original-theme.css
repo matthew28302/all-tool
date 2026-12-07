@@ -13,6 +13,18 @@
 body {
     zoom: 0.9;
 }
+/* 0b. Bù chiều cao cho zoom 0.9 (07/12 15:45, user: "k full trang"):
+   100vh dưới zoom 0.9 chỉ hiển thị 90% màn hình (đo thực tế:
+   container 565px trên viewport 628px, còn dải trống ~63px ở
+   chân trang). Khung app + sidebar phải cao 100vh/0.9 để lấp
+   đầy trang thật. Đã đo: calc(100vh/0.9) = đúng viewport. */
+.container {
+    height: calc(100vh / 0.9) !important;
+}
+.tab-nav {
+    height: calc(100vh / 0.9) !important;
+    max-height: calc(100vh / 0.9) !important;
+}
 
 /* 1. Bản gốc không có brand block trên sidebar */
 .brand,
@@ -109,18 +121,20 @@ body {
 /* 8. Thanh bên dạng lưới 3 cột — ô vuông to (07/12, theo ý user).
    Lưới 2 cột không thể vừa nút to vừa không cuộn ở cửa sổ thấp:
    13 ô xếp 2 cột = 7 hàng, ô to là vượt chiều cao. Chuyển sang
-   3 cột (2 tiêu đề nhóm + 5 hàng ô): ô vuông tối đa 104px, icon
-   trên, chữ dưới (tối đa 2 dòng). Sidebar rộng 348px cho vừa lưới.
-   Cỡ ô tự co theo chiều cao cửa sổ: (100vh - 112px) / 5 để luôn
-   vừa đúng 1 màn hình, không bao giờ hiện thanh cuộn.
-   (Lưu ý kỹ thuật: body đang zoom 0.9 nên 100vh tính theo px hiển
-   thị, khớp đúng công thức — đã đo thực tế, không chia 0.9.)
+   3 cột (2 tiêu đề nhóm + 5 hàng ô): ô vuông tối đa 117px, icon
+   trên, chữ dưới (tối đa 2 dòng). Sidebar rộng 388px cho vừa lưới
+   (3×117 + 2 khe 6px + 2 lề 12px = 387px — 348px cũ làm lưới tràn
+   39px, cắt mất 7px mỗi bên của 2 cột ngoài, user báo 15:52).
+   Cỡ ô tự co theo chiều cao cửa sổ: (100vh/0.9 - 112px) / 5 để luôn
+   vừa đúng 1 màn hình, không bao giờ hiện thanh cuộn — dùng chiều
+   cao đã bù zoom (mục 0b) vì sidebar giờ cao 100vh/0.9. Đã kiểm
+   bằng scrollTop ở 580/628/800px: không cuộn.
    Mobile (<981px) vẫn dùng select nên không ảnh hưởng. */
 @media (min-width: 981px) {
     .tab-nav {
-        width: 348px !important;
+        width: 388px !important;
         display: grid !important;
-        grid-template-columns: repeat(3, min(104px, calc((100vh - 112px) / 5)));
+        grid-template-columns: repeat(3, min(117px, calc((100vh / 0.9 - 112px) / 5)));
         justify-content: center;
         align-content: start;
         gap: 6px !important;
@@ -143,8 +157,8 @@ body {
         display: none !important;
     }
     .tab-nav .tab-btn {
-        width: min(104px, calc((100vh - 112px) / 5)) !important;
-        height: min(104px, calc((100vh - 112px) / 5)) !important;
+        width: min(117px, calc((100vh / 0.9 - 112px) / 5)) !important;
+        height: min(117px, calc((100vh / 0.9 - 112px) / 5)) !important;
         min-height: 0 !important;
         padding: 6px 4px !important;
         display: flex !important;
@@ -249,11 +263,11 @@ body {
 }
 
 /* 10. Đẹp + mượt hơn sau khi rà 13 tab (07/12, user yêu cầu).
-   - Thẻ nội dung ôm sát nội dung thay vì căng hết màn hình:
-     trước đây tab nào chưa có kết quả cũng là một mảng trắng lớn
-     trống; giờ thẻ chỉ cao bằng nội dung, phần trống bên dưới là
-     nền xanh ngọc nhạt của trang. Nội dung dài vẫn cuộn trong thẻ
-     như cũ (max-height trừ 2 lề 24px).
+   - Thẻ nội dung căng đầy trang (07/12 15:40, user: "k full trang"
+     khi thẻ ôm sát nội dung để lại khoảng trống lớn ở chân trang):
+     bỏ rule flex: 0 1 auto + max-height, trả về flex: 1 của base
+     để thẻ luôn cao đầy vùng hiển thị; nội dung dài vẫn cuộn trong
+     thẻ như cũ (overflow-y: auto sẵn có).
    - Bulk DNS/SSL: ô nhập bị cắt chữ gợi ý (chỉ thấy 2,5 dòng) vì
      min-height bị compact.css đè còn 40px — nâng lên 110px (~4 dòng).
    - Ô tab có chuyển động mượt: đổi màu/viền trong 0.18s, rê chuột
@@ -263,10 +277,6 @@ body {
      bằng bàn phím.
    - FreeSSL: dòng mô tả dưới tiêu đề bị căn giữa lệch với tiêu đề
      (do margin auto) — kéo về thẳng hàng trái. */
-.tab-content {
-    flex: 0 1 auto !important;
-    max-height: calc(100% - 48px) !important;
-}
 .bulk-input {
     min-height: 110px !important;
 }

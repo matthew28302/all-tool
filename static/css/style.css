@@ -1689,17 +1689,20 @@
         @media (max-width: 768px) {
             .ssl-quick-float { right: 12px; }
         }
-        .ssl-quick-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
+        /* 07/12: backdrop fixed bị body zoom 0.9 làm lệch — popup hiện
+           lệch trái ~10% màn hình ở trình duyệt thật. zoom 1.1111
+           (= 1/0.9) khử đúng zoom của body để popup căn giữa thật. */
+        .ssl-quick-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; zoom: 1.1111; }
         .ssl-quick-backdrop.is-hidden { display: none; }
         .ssl-quick-modal { width: min(640px, 100%); max-height: 80vh; background: #fff; border-radius: 16px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #ddd6fe; }
-        .ssl-quick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 12px; border-bottom: 1px solid #ede9fe; background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%); }
+        .ssl-quick-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid #ede9fe; background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%); }
         .ssl-quick-title { font-size: 1.05rem; font-weight: 800; color: #1e293b; }
         .ssl-quick-subtitle { font-size: 0.82rem; color: #64748b; margin-top: 4px; word-break: break-all; }
         .ssl-quick-close { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px; width: 34px; height: 34px; cursor: pointer; font-size: 1rem; color: #475569; flex-shrink: 0; }
         .ssl-quick-close:hover { background: #e2e8f0; }
-        .ssl-quick-search { margin: 12px 18px 8px; padding: 11px 14px; border: 1px solid var(--ui-line); border-radius: 12px; font-size: 0.92rem; color: #1e293b; background: #fff; }
+        .ssl-quick-search { margin: 12px 20px 8px; padding: 11px 14px; border: 1px solid var(--ui-line); border-radius: 12px; font-size: 0.92rem; color: #1e293b; background: #fff; }
         .ssl-quick-search:focus { outline: none; border-color: var(--ui-accent); box-shadow: 0 0 0 4px rgba(0, 128, 128, 0.14); }
-        .ssl-quick-list { padding: 8px 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+        .ssl-quick-list { padding: 10px 20px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
         .ssl-quick-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 11px 13px; background: #f8fafc; cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease; text-align: left; width: 100%; font-size: 0.9rem; color: #1e293b; }
         .ssl-quick-item:hover { border-color: var(--ui-accent); background: var(--ui-accent-soft); transform: translateY(-1px); }
         .ssl-quick-item:disabled { opacity: 0.6; cursor: wait; transform: none; }
