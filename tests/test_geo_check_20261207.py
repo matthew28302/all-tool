@@ -49,6 +49,7 @@ def test_parse_nodes_blocked_ok_error():
     results = {
         'us1.node.check-host.net': [[1, 0.5, 'Forbidden', '403', '1.2.3.4']],
         'de1.node.check-host.net': [[1, 0.2, 'OK', '200', '1.2.3.5']],
+        # 07/12/2026: connection timeout = chặn hẳn, không còn tính là lỗi.
         'jp1.node.check-host.net': [[0, 3.0, 'Connection timed out', None, None]],
     }
     rows = appmod._geo_parse_nodes(NODES, results)
@@ -56,8 +57,56 @@ def test_parse_nodes_blocked_ok_error():
     assert by_node['us1.node.check-host.net']['verdict'] == 'blocked'
     assert by_node['us1.node.check-host.net']['code'] == '403'
     assert by_node['de1.node.check-host.net']['verdict'] == 'ok'
-    assert by_node['jp1.node.check-host.net']['verdict'] == 'error'
+    assert by_node['jp1.node.check-host.net']['verdict'] == 'blocked'
     assert 'timed out' in by_node['jp1.node.check-host.net']['error']
+
+
+def test_parse_nodes_text_without_code():
+    """check-host không trả mã số, chỉ trả dòng chữ: suy mã từ chữ."""
+    results = {
+        # flag=0, text "Forbidden", code null -> 403 blocked (như ảnh
+        # user gửi: cột mã "–" nhưng kết quả "Forbidden").
+        'us1.node.check-host.net': [[0, None, 'Forbidden', None, None]],
+        # flag=1 nhưng code null, text "Forbidden" -> cũng 403.
+        'de1.node.check-host.net': [[1, None, 'Forbidden', None, None]],
+        # "Not Found" -> 404, mã khác (không phải chặn).
+        'jp1.node.check-host.net': [[0, None, 'Not Found', None, None]],
+    }
+    rows = appmod._geo_parse_nodes(NODES, results)
+    by_node = {r['node']: r for r in rows}
+    assert by_node['us1.node.check-host.net']['verdict'] == 'blocked'
+    assert by_node['us1.node.check-host.net']['code'] == '403'
+    assert by_node['de1.node.check-host.net']['verdict'] == 'blocked'
+    assert by_node['de1.node.check-host.net']['code'] == '403'
+    assert by_node['jp1.node.check-host.net']['verdict'] == 'other'
+    assert by_node['jp1.node.check-host.net']['code'] == '404'
+
+
+def test_parse_nodes_unmapped_error_stays_error():
+    """Chữ không suy được (vd connection refused) thì vẫn là lỗi,
+    không đoán bừa là chặn."""
+    results = {
+        'us1.node.check-host.net': [[0, None, 'Connection refused', None, None]],
+        'de1.node.check-host.net': [[0, None, 'Name or service not known', None, None]],
+        'jp1.node.check-host.net': [[1, 0.2, 'OK', '200', '1.2.3.5']],
+    }
+    rows = appmod._geo_parse_nodes(NODES, results)
+    by_node = {r['node']: r for r in rows}
+    assert by_node['us1.node.check-host.net']['verdict'] == 'error'
+    assert by_node['de1.node.check-host.net']['verdict'] == 'error'
+    assert by_node['jp1.node.check-host.net']['verdict'] == 'ok'
+
+
+def test_verdict_forbidden_worldwide_blocked():
+    """12 node Forbidden (không mã) + 1 node VN 301 -> kết luận chặn,
+    mã 403. Trước fix: 12 node tính là lỗi nên verdict là unknown."""
+    rows = []
+    for i in range(12):
+        rows.append({'verdict': 'blocked', 'code': '403', 'node': f'n{i}'})
+    rows.append({'verdict': 'ok', 'code': '301', 'node': 'vn1'})
+    v, reason = appmod._geo_verdict(rows)
+    assert v == 'blocked'
+    assert '403' in reason
 
 
 def test_parse_nodes_redirect_is_ok():
@@ -120,6 +169,33 @@ def test_check_geo_route_mocked(monkeypatch):
     assert data['summary']['ok'] == 2
     assert data['control']['status'] == 403
     assert data['source'] == 'check-host.net'
+
+
+def test_check_geo_route_forbidden_no_code(monkeypatch):
+    """Kịch bản ảnh user gửi 07/12: 12 node flag=0 text "Forbidden"
+    (không mã/không IP/không time) + 1 node VN 301 -> API phải kết
+    luận chặn với mã 403, không phải unknown."""
+    nodes = {f'n{i}.node.check-host.net': ['xx', 'Country', 'City']
+             for i in range(12)}
+    nodes['vn1.node.check-host.net'] = ['vn', 'Vietnam', 'Ho Chi Minh City']
+    results = {f'n{i}.node.check-host.net': [[0, None, 'Forbidden', None, None]]
+               for i in range(12)}
+    results['vn1.node.check-host.net'] = [[1, 2.28, 'Moved Permanently', '301', '103.77.162.10']]
+    monkeypatch.setattr(appmod.requests, 'Session', lambda: _FakeSession(nodes, results))
+    monkeypatch.setattr(appmod, '_geo_direct_probe',
+                        lambda d: {'status': 301, 'location': None, 'time': 0.4, 'error': None})
+    client = appmod.app.test_client()
+    resp = client.post('/api/check-geo', json={'domain': 'example.com'})
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    data = resp.get_json()
+    assert data['verdict'] == 'blocked'
+    assert '403' in data['verdict_reason']
+    assert data['summary']['blocked'] == 12
+    assert data['summary']['ok'] == 1
+    by_node = {r['node']: r for r in data['nodes']}
+    assert by_node['n0.node.check-host.net']['code'] == '403'
+    assert by_node['n0.node.check-host.net']['verdict'] == 'blocked'
+    assert by_node['vn1.node.check-host.net']['verdict'] == 'ok'
 
 
 def test_check_geo_invalid_domain():

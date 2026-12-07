@@ -2556,6 +2556,22 @@ _GEO_CHECKHOST_BASE = 'https://check-host.net'
 _GEO_BROWSER_UA = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
                   '(KHTML, like Gecko) Chrome/120.0 Safari/537.36')
 _GEO_BLOCKED_CODES = {401, 403, 429}
+
+# Reason phrase HTTP -> (mã, verdict) khi check-host không trả mã số.
+# "gateway timeout" phải đứng trước vì nó chứa chữ "timeout" nhưng là
+# lỗi gateway (504), không phải chặn.
+_GEO_TEXT_CODE = [
+    ('gateway timeout', '504', 'other'),
+    ('forbidden', '403', 'blocked'),
+    ('unauthorized', '401', 'blocked'),
+    ('too many requests', '429', 'blocked'),
+    ('not found', '404', 'other'),
+    ('method not allowed', '405', 'other'),
+    ('gone', '410', 'other'),
+    ('internal server error', '500', 'other'),
+    ('bad gateway', '502', 'other'),
+    ('service unavailable', '503', 'other'),
+]
 _GEO_MAX_NODES = 20
 
 
@@ -2609,6 +2625,22 @@ def _geo_checkhost_poll(session, request_id, deadline_s=25, interval_s=1):
     return last
 
 
+def _geo_text_verdict(text):
+    """Suy (code, verdict) từ dòng chữ mô tả khi check-host không trả
+    mã HTTP (07/12/2026, theo cách user phán đoán):
+    - "Forbidden" = 403, thường là chặn bằng .htaccess -> blocked.
+    - timeout kết nối = chặn hẳn (firewall drop) -> blocked.
+    - các reason phrase HTTP khác -> suy mã tương ứng.
+    Trả (None, None) nếu không suy được."""
+    t = (text or '').lower()
+    for phrase, code, verdict in _GEO_TEXT_CODE:
+        if phrase in t:
+            return code, verdict
+    if 'timed out' in t or 'timeout' in t:
+        return None, 'blocked'
+    return None, None
+
+
 def _geo_parse_nodes(nodes, results):
     """Chuẩn hoá kết quả từng node: [flag, time, text, code, ip] ->
     {verdict: ok|blocked|other|error|timeout}."""
@@ -2628,8 +2660,15 @@ def _geo_parse_nodes(nodes, results):
                 entry['verdict'] = 'error'
                 entry['error'] = 'Không có dữ liệu'
             elif not first[0]:
-                entry['verdict'] = 'error'
-                entry['error'] = first[2] if len(first) > 2 else 'Lỗi kết nối'
+                text = first[2] if len(first) > 2 else 'Lỗi kết nối'
+                code, verdict = _geo_text_verdict(text)
+                if verdict:
+                    entry['verdict'] = verdict
+                    entry['code'] = code
+                    entry['error'] = None if code else text
+                else:
+                    entry['verdict'] = 'error'
+                    entry['error'] = text
             else:
                 entry['time'] = first[1] if len(first) > 1 else None
                 entry['code'] = str(first[3]) if len(first) > 3 else None
@@ -2645,8 +2684,15 @@ def _geo_parse_nodes(nodes, results):
                 elif code_int is not None:
                     entry['verdict'] = 'other'
                 else:
-                    entry['verdict'] = 'error'
-                    entry['error'] = 'Không đọc được mã HTTP'
+                    text = first[2] if len(first) > 2 else None
+                    code, verdict = _geo_text_verdict(text)
+                    if verdict:
+                        entry['verdict'] = verdict
+                        entry['code'] = code
+                        entry['error'] = None if code else text
+                    else:
+                        entry['verdict'] = 'error'
+                        entry['error'] = 'Không đọc được mã HTTP'
         out.append(entry)
     return out
 
