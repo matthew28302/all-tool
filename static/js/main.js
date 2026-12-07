@@ -149,7 +149,7 @@
         }
 
         // ========== Tab Switching ==========
-        const tabIds = ['dns', 'bulkdns', 'bulkssl', 'dnshistory', 'sslcheck', 'hostcheck', 'emailauth', 'mailtest', 'ssl', 'ssldecoder', 'freessl'];
+        const tabIds = ['dns', 'bulkdns', 'bulkssl', 'dnshistory', 'sslcheck', 'hostcheck', 'geocheck', 'blacklist', 'emailauth', 'mailtest', 'ssl', 'ssldecoder', 'freessl'];
 
         function switchTab(tab, options = {}) {
             const nextTab = tabIds.includes(tab) ? tab : 'dns';
@@ -508,7 +508,9 @@
                         // luận được SSL hỏng.
                         const noSsl = !item.ok && item.error_code === 'no_ssl';
                         const portLabel = ok ? 'Valid' : (item.error_code === 'timeout' ? 'Không phản hồi' : 'Không có SSL');
-                        const error = item.error ? ('<div style="color:#b91c1c;font-size:0.75rem;margin-top:4px">' + escapeHtml(noSsl ? 'Không phục vụ SSL trên cổng này' : (item.error_code === 'timeout' ? 'Cổng không phản hồi trong 3s — có thể không phục vụ SSL' : item.error)) + '</div>') : '';
+                        // 07/12/2026: timeout cổng 443 là 3s, cổng phụ 1,5s — ghi đúng số của từng cổng.
+                        const timeoutLabel = item.port === 443 ? '3s' : '1,5s';
+                        const error = item.error ? ('<div style="color:#b91c1c;font-size:0.75rem;margin-top:4px">' + escapeHtml(noSsl ? 'Không phục vụ SSL trên cổng này' : (item.error_code === 'timeout' ? 'Cổng không phản hồi trong ' + timeoutLabel + ' — có thể không phục vụ SSL' : item.error)) + '</div>') : '';
                         const border = ok ? '1px solid #86efac' : '1px solid #fecaca';
                         const bg = ok ? '#f0fdf4' : '#fef2f2';
                         return '<article style="padding:10px;border-radius:10px;border:' + border + ';background:' + bg + '">' +
@@ -591,7 +593,136 @@
             
             document.getElementById('hostCheckResults').classList.add('show');
         }
-        
+
+        // ========== Chặn quốc tế (Geo Check, 07/12/2026) ==========
+        async function checkGeo() {
+            const domain = document.getElementById('geoInput').value.trim();
+            if (!domain) { setMessage('geoMessage', 'error', 'Vui lòng nhập tên miền'); return; }
+            const _fmtErr = validateDomainFormat(domain);
+            if (_fmtErr) { setMessage('geoMessage', 'error', _fmtErr); return; }
+            const ctrl = __takeover('geocheck');
+            __setBusy('checkGeoBtn', true);
+            document.getElementById('geoLoading').classList.add('show');
+            document.getElementById('geoResults').classList.remove('show');
+            clearMessage('geoMessage');
+            try {
+                const response = await apiFetch('/api/check-geo', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ domain }), signal: ctrl.signal
+                });
+                const data = await response.json();
+                if (!response.ok || data.error) throw new Error(apiErrorMessage(data, 'Không thể kiểm tra chặn quốc tế'));
+                renderGeoResults(data);
+            } catch (error) {
+                if (error && error.name === 'AbortError') return;
+                setMessage('geoMessage', 'error', 'Lỗi: ' + error.message);
+            } finally {
+                __settle('geocheck', ctrl, () => {
+                    document.getElementById('geoLoading').classList.remove('show');
+                    __setBusy('checkGeoBtn', false);
+                });
+            }
+        }
+
+        function renderGeoResults(data) {
+            const verdictLabels = { blocked: 'Có dấu hiệu chặn quốc tế', open: 'Không chặn quốc tế', mixed: 'Kết quả không đồng nhất', unknown: 'Chưa kết luận được' };
+            const verdictClasses = { blocked: 'status-bad', open: 'status-ok', mixed: 'status-warn', unknown: 'status-neutral' };
+            const vEl = document.getElementById('geoVerdict');
+            vEl.textContent = verdictLabels[data.verdict] || data.verdict;
+            vEl.className = 'card-value ' + (verdictClasses[data.verdict] || '');
+            document.getElementById('geoVerdictReason').textContent = data.verdict_reason || '';
+            const s = data.summary || {};
+            document.getElementById('geoCountAnswered').textContent = (s.answered ?? '-') + ' / ' + (s.total ?? '-');
+            document.getElementById('geoCountOk').textContent = s.ok ?? '-';
+            document.getElementById('geoCountBlocked').textContent = s.blocked ?? '-';
+            document.getElementById('geoCountError').textContent = (s.error ?? 0) + (s.other ? ' (+' + s.other + ' mã khác)' : '');
+            const c = data.control || {};
+            if (c.status) {
+                document.getElementById('geoControl').textContent = 'HTTP ' + c.status + (c.time != null ? ' — ' + c.time + 's' : '');
+                document.getElementById('geoControlSub').textContent = c.location ? 'Chuyển hướng tới: ' + c.location : 'Trả trực tiếp, không chuyển hướng';
+            } else {
+                document.getElementById('geoControl').textContent = 'Không kết nối được';
+                document.getElementById('geoControlSub').textContent = c.error || '';
+            }
+            const rows = (data.nodes || []).slice().sort((a, b) => {
+                const order = { blocked: 0, error: 1, other: 2, ok: 3, timeout: 4, pending: 5 };
+                return (order[a.verdict] ?? 9) - (order[b.verdict] ?? 9);
+            });
+            const verdictText = { ok: 'Truy cập được', blocked: 'Bị chặn', other: 'Mã khác', error: 'Lỗi', timeout: 'Chưa trả lời', pending: 'Đang chờ' };
+            const verdictClass = { ok: 'status-ok', blocked: 'status-bad', other: 'status-warn', error: 'status-bad', timeout: 'status-neutral', pending: 'status-neutral' };
+            document.getElementById('geoResultsTable').innerHTML = rows.map(r => {
+                const place = [r.city, r.country].filter(Boolean).join(', ') || (r.country_code || '-');
+                const code = r.code || (r.error ? '—' : '—');
+                const time = r.time != null ? r.time.toFixed(2) + 's' : '—';
+                const label = r.error ? escapeHtml(r.error) : (verdictText[r.verdict] || r.verdict);
+                return '<div class="bulk-table-row" style="grid-template-columns:minmax(150px,1.2fr) minmax(120px,1fr) minmax(130px,1fr) minmax(80px,0.6fr) minmax(80px,0.6fr) minmax(110px,0.8fr)">'
+                    + '<div class="bulk-cell mono">' + escapeHtml(r.node || '-') + '</div>'
+                    + '<div class="bulk-cell">' + escapeHtml(place) + '</div>'
+                    + '<div class="bulk-cell mono">' + escapeHtml(r.ip || '—') + '</div>'
+                    + '<div class="bulk-cell mono">' + escapeHtml(code) + '</div>'
+                    + '<div class="bulk-cell mono">' + escapeHtml(time) + '</div>'
+                    + '<div class="bulk-cell ' + (verdictClass[r.verdict] || '') + '" style="font-weight:600">' + label + '</div>'
+                    + '</div>';
+            }).join('') || '<div class="bulk-table-row"><div class="bulk-cell" style="grid-column:1/-1">Không có dữ liệu node</div></div>';
+            document.getElementById('geoResults').classList.add('show');
+        }
+
+        // ========== Blacklist IP (07/12/2026) ==========
+        async function checkBlacklist() {
+            const raw = document.getElementById('blacklistInput').value.trim();
+            if (!raw) { setMessage('blacklistMessage', 'error', 'Vui lòng nhập IP hoặc tên miền'); return; }
+            const ctrl = __takeover('blacklist');
+            __setBusy('checkBlacklistBtn', true);
+            document.getElementById('blacklistLoading').classList.add('show');
+            document.getElementById('blacklistResults').classList.remove('show');
+            clearMessage('blacklistMessage');
+            try {
+                const response = await apiFetch('/api/check-blacklist', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ ip: raw }), signal: ctrl.signal
+                });
+                const data = await response.json();
+                if (!response.ok || data.error) throw new Error(apiErrorMessage(data, 'Không thể kiểm tra blacklist'));
+                renderBlacklist(data);
+            } catch (error) {
+                if (error && error.name === 'AbortError') return;
+                setMessage('blacklistMessage', 'error', 'Lỗi: ' + error.message);
+            } finally {
+                __settle('blacklist', ctrl, () => {
+                    document.getElementById('blacklistLoading').classList.remove('show');
+                    __setBusy('checkBlacklistBtn', false);
+                });
+            }
+        }
+
+        function renderBlacklist(data) {
+            const verdictLabels = { listed: 'Bị liệt vào blacklist', clean: 'Sạch', unknown: 'Chưa kết luận được' };
+            const verdictClasses = { listed: 'status-bad', clean: 'status-ok', unknown: 'status-neutral' };
+            const vEl = document.getElementById('blacklistVerdict');
+            vEl.textContent = verdictLabels[data.verdict] || data.verdict;
+            vEl.className = 'card-value ' + (verdictClasses[data.verdict] || '');
+            document.getElementById('blacklistVerdictReason').textContent = data.verdict_reason || '';
+            document.getElementById('blacklistIP').textContent = data.ip + (data.domain ? ' (' + data.domain + ')' : '');
+            document.getElementById('blacklistCountListed').textContent = (data.listed_count ?? '-') + ' / ' + (data.total ?? '-');
+            document.getElementById('blacklistCountError').textContent = data.error_count ?? '-';
+            const rows = (data.zones || []).slice().sort((a, b) => {
+                const order = { listed: 0, error: 1, unavailable: 2, clean: 3 };
+                return (order[a.status] ?? 9) - (order[b.status] ?? 9);
+            });
+            const statusText = { listed: 'Bị liệt', clean: 'Không liệt', error: 'Lỗi truy vấn', unavailable: 'Không kiểm được' };
+            const statusClass = { listed: 'status-bad', clean: 'status-ok', error: 'status-warn', unavailable: 'status-warn' };
+            document.getElementById('blacklistResultsTable').innerHTML = rows.map(r => {
+                const note = r.reason ? escapeHtml(r.reason) : (r.error ? escapeHtml(r.error) : '—');
+                return '<div class="bulk-table-row" style="grid-template-columns:minmax(170px,1.1fr) minmax(110px,0.7fr) minmax(120px,0.8fr) minmax(220px,1.4fr)">'
+                    + '<div class="bulk-cell">' + escapeHtml(r.label) + '<br><span class="mono" style="font-size:12px;opacity:0.7">' + escapeHtml(r.zone) + '</span></div>'
+                    + '<div class="bulk-cell ' + (statusClass[r.status] || '') + '" style="font-weight:600">' + (statusText[r.status] || r.status) + '</div>'
+                    + '<div class="bulk-cell mono">' + escapeHtml(r.code || '—') + '</div>'
+                    + '<div class="bulk-cell">' + note + '</div>'
+                    + '</div>';
+            }).join('') || '<div class="bulk-table-row"><div class="bulk-cell" style="grid-column:1/-1">Không có dữ liệu blacklist</div></div>';
+            document.getElementById('blacklistResults').classList.add('show');
+        }
+
         // ========== DNS Checker ==========
         let dnsViewMode = localStorage.getItem('dns_view_mode') || 'card';
         let dnsMode = localStorage.getItem('dns_mode') || 'detail';
@@ -1479,8 +1610,6 @@
                 });
             }
         }
-
-        function clearCache() { apiFetch('/api/clear-cache', { method: 'POST' }).then(() => setMessage('dnsMessage', 'info', 'Cache đã được xóa')).catch(err => setMessage('dnsMessage', 'error', 'Lỗi: ' + err.message)); }
 
         // WHOIS integration: call backend /api/whois and render fields similar to whois_lookup.py --json
         async function checkWhois(domain) {

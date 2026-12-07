@@ -40,6 +40,18 @@ def _patch_resolver(monkeypatch, behavior):
     )
 
 
+class _FailingHttp:
+    """Giả _DOH_HTTP luôn lỗi — dùng khi test đường UDP lỗi mà không
+    muốn fallback DoH gọi mạng thật (07/12/2026)."""
+
+    def get(self, *a, **k):
+        raise requests.ConnectionError("mock DoH down")
+
+
+def _patch_doh_down(monkeypatch):
+    monkeypatch.setattr(app_module, '_DOH_HTTP', _FailingHttp())
+
+
 def _unique_domain():
     return f"test-{uuid.uuid4().hex[:12]}.invalid"
 
@@ -61,6 +73,7 @@ def test_query_dns_record_noanswer_is_no_records(monkeypatch):
 
 def test_query_dns_record_timeout_is_lookup_error(monkeypatch):
     _patch_resolver(monkeypatch, dns.resolver.LifetimeTimeout())
+    _patch_doh_down(monkeypatch)
     result = app_module.query_dns_record('example.com', 'A', '8.8.8.8', 'Google')
     assert result['status'] == 'lookup_error'
     assert result['error_code'] == 'dns_timeout'
@@ -68,6 +81,7 @@ def test_query_dns_record_timeout_is_lookup_error(monkeypatch):
 
 def test_query_dns_record_no_nameservers_is_lookup_error(monkeypatch):
     _patch_resolver(monkeypatch, dns.resolver.NoNameservers())
+    _patch_doh_down(monkeypatch)
     result = app_module.query_dns_record('example.com', 'A', '8.8.8.8', 'Google')
     assert result['status'] == 'lookup_error'
     assert result['error_code'] == 'dns_no_nameservers'
@@ -75,6 +89,7 @@ def test_query_dns_record_no_nameservers_is_lookup_error(monkeypatch):
 
 def test_query_dns_record_generic_exception_is_lookup_error(monkeypatch):
     _patch_resolver(monkeypatch, OSError('Operation not permitted'))
+    _patch_doh_down(monkeypatch)
     result = app_module.query_dns_record('example.com', 'A', '8.8.8.8', 'Google')
     assert result['status'] == 'lookup_error'
 

@@ -21,20 +21,23 @@
 <link href="{{ url_for('static', filename='css/layout.css') }}?v={{ asset_version }}" rel="stylesheet"/>
 <link href="{{ url_for('static', filename='css/compact.css') }}?v={{ asset_version }}" rel="stylesheet"/>
 <link href="{{ url_for('static', filename='css/density.css') }}?v={{ asset_version }}" rel="stylesheet"/>
-<link href="{{ url_for('static', filename='css/dark-terminal.css') }}?v={{ asset_version }}" rel="stylesheet"/>
+<link href="{{ url_for('static', filename='css/original-theme.css') }}?v={{ asset_version }}" rel="stylesheet"/>
 </head>
 <body>
 <div class="container">
 <a class="skip-link" href="#main-content">Bỏ qua điều hướng, tới nội dung công cụ</a>
 <!-- Tab Navigation -->
 <div aria-label="Network tool tabs" class="tab-nav" role="tablist">
-<div class="brand brand-prompt"><span class="term-prompt">kiet@all-tool<span class="term-prompt-dim">:</span><span class="term-prompt-teal">~</span>$ <span class="term-cursor" aria-hidden="true"></span></span></div>
+<div class="brand"><span class="brand-mark"><span class="icon" data-lucide="globe"></span></span><span class="brand-text"><span class="brand-name">all-tool<span class="brand-dot">.</span></span><span class="brand-tag">DNS · SSL · Email</span></span></div>
+                <div class="brand-rule"><span class="brand-rule-teal"></span><span class="brand-rule-amber"></span></div>
 <label class="visually-hidden" for="tabSelect">Chọn công cụ</label>
 <select class="tab-select" id="tabSelect" aria-label="Chọn công cụ">
 <option value="dns">DNS</option>
 <option value="bulkdns">Bulk DNS</option>
 <option value="dnshistory">DNS History</option>
 <option value="hostcheck">Host Check</option>
+<option value="geocheck">Chặn quốc tế</option>
+<option value="blacklist">Blacklist IP</option>
 <option value="emailauth">Email Auth</option>
 <option value="mailtest">Mail Test</option>
 <option value="bulkssl">Bulk SSL</option>
@@ -55,6 +58,12 @@
             </button>
 <button aria-controls="tab-hostcheck" aria-selected="false" class="tab-btn" data-tab="hostcheck" id="tabbtn-hostcheck" onclick="switchTab('hostcheck')" role="tab" tabindex="-1">
 <span class="icon" data-lucide="computer"></span> Host Check
+            </button>
+<button aria-controls="tab-geocheck" aria-selected="false" class="tab-btn" data-tab="geocheck" id="tabbtn-geocheck" onclick="switchTab('geocheck')" role="tab" tabindex="-1">
+<span class="icon" data-lucide="globe"></span> Chặn quốc tế
+            </button>
+<button aria-controls="tab-blacklist" aria-selected="false" class="tab-btn" data-tab="blacklist" id="tabbtn-blacklist" onclick="switchTab('blacklist')" role="tab" tabindex="-1">
+<span class="icon" data-lucide="shield-alert"></span> Blacklist IP
             </button>
 <button aria-controls="tab-emailauth" aria-selected="false" class="tab-btn" data-tab="emailauth" id="tabbtn-emailauth" onclick="switchTab('emailauth')" role="tab" tabindex="-1">
 <span class="icon" data-lucide="mail-check"></span> Email Auth
@@ -91,6 +100,8 @@
 {% include 'tabs/tab_sslcheck.html' %}
 <!-- Host Check Tab -->
 {% include 'tabs/tab_hostcheck.html' %}
+{% include 'tabs/tab_geocheck.html' %}
+{% include 'tabs/tab_blacklist.html' %}
 {% include 'tabs/tab_emailauth.html' %}
 {% include 'tabs/tab_mailtest.html' %}
 <!-- SSL Decoder Tab -->

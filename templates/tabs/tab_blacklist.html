@@ -1,0 +1,48 @@
+<div aria-labelledby="tabbtn-blacklist" class="tab-content" hidden="" id="tab-blacklist" role="tabpanel">
+<div class="hostcheck-header">
+<h2><span class="icon" data-lucide="shield-alert"></span> Blacklist IP</h2>
+</div>
+<div class="search-box">
+<div class="search-row">
+<input class="search-input" id="blacklistInput" onkeypress="if(event.key==='Enter')checkBlacklist()" placeholder="Nhập IP hoặc tên miền (vd: 8.8.8.8 hoặc gmail.com)" type="text"/>
+<button class="btn btn-primary" id="checkBlacklistBtn" onclick="checkBlacklist()" aria-label="Kiểm tra blacklist"><span class="icon" data-lucide="shield-alert"></span> Kiểm tra</button>
+</div>
+</div>
+<div class="loading" id="blacklistLoading">
+<div class="spinner"></div>
+<p>Đang kiểm tra các blacklist...</p>
+</div>
+<div class="message" id="blacklistMessage"></div>
+<div class="results-container" id="blacklistResults">
+<div class="host-info-grid" style="margin-bottom:12px">
+<div class="host-info-card full">
+<div class="card-title">Kết luận</div>
+<div class="card-value" id="blacklistVerdict">-</div>
+<div class="card-sub" id="blacklistVerdictReason">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">IP đã kiểm tra</div>
+<div class="card-value mono highlight" id="blacklistIP">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">Bị liệt vào</div>
+<div class="card-value mono" id="blacklistCountListed">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">Zone lỗi truy vấn</div>
+<div class="card-value mono" id="blacklistCountError">-</div>
+</div>
+</div>
+<div style="overflow-x:auto">
+<div class="bulk-table">
+<div class="bulk-table-head" style="grid-template-columns:minmax(170px,1.1fr) minmax(110px,0.7fr) minmax(120px,0.8fr) minmax(220px,1.4fr)">
+<div>Blacklist</div>
+<div>Trạng thái</div>
+<div>Mã trả về</div>
+<div>Ghi chú / lý do</div>
+</div>
+<div id="blacklistResultsTable"></div>
+</div>
+</div>
+</div>
+</div>

@@ -51,6 +51,11 @@ def _resolver_cls(behavior):
 
 def _run_dnssec(monkeypatch, behavior):
     monkeypatch.setattr(dns.resolver, 'Resolver', _resolver_cls(behavior))
+    # 07/12/2026: check_dnssec_fast() có fallback DoH khi UDP lỗi — các
+    # test S4 này kiểm tra logic quyết định theo kết quả UDP nên mock
+    # luôn DoH về lỗi tra cứu, trừ khi test mới muốn kiểm tra fallback.
+    monkeypatch.setattr(appmod, '_doh_dnssec_query',
+                        lambda domain, rtype: (False, 0, True))
     return appmod.check_dnssec_fast('example.com')
 
 
@@ -168,31 +173,49 @@ class _TimeoutResolver:
 
 
 def _run_basic(monkeypatch, dnssec_result):
-    cache_calls = []
-    monkeypatch.setattr(appmod, 'cache_get', lambda key: None)
-    monkeypatch.setattr(appmod, 'cache_set',
-                        lambda key, value: cache_calls.append(key))
+    # 07/12/2026: bỏ cache kết quả check — không còn cache_get/cache_set
+    # để theo dõi; đếm số lần DoH được gọi để chứng minh mỗi lần check
+    # đều tra lại thật.
+    doh_calls = {'n': 0}
+    session = _FakeDohSession()
+    orig_get = session.get
+
+    def _counting_get(url, params=None, **kwargs):
+        doh_calls['n'] += 1
+        return orig_get(url, params=params, **kwargs)
+
+    session.get = _counting_get
     monkeypatch.setattr(appmod, 'check_dnssec_fast',
                         lambda domain: dnssec_result)
-    monkeypatch.setattr(appmod, '_DOH_HTTP', _FakeDohSession())
+    monkeypatch.setattr(appmod, '_DOH_HTTP', session)
     monkeypatch.setattr(dns.resolver, 'Resolver', _TimeoutResolver)
     result = appmod.build_dns_basic_result(
         'example.com', ['A'], include_dnssec=True, include_ssl=False)
-    return result, cache_calls
+    return result, doh_calls
 
 
 def test_dnssec_s4_unknown_result_not_cached(monkeypatch):
     unknown = {"enabled": None, "valid": False, "status": "unknown",
                "lookup_error": True, "details": {}}
-    result, cache_calls = _run_basic(monkeypatch, unknown)
+    result, _doh_calls = _run_basic(monkeypatch, unknown)
     assert result['dnssec']['enabled'] is None
     assert result['dnssec']['status'] == 'unknown'
-    assert cache_calls == [], "DNSSEC unknown (lỗi thoáng qua) không được cache"
+    assert result.get('cached') is not True
 
 
-def test_dnssec_s4_disabled_result_still_cached(monkeypatch):
+def test_dnssec_s4_disabled_result_not_cached(monkeypatch):
+    # 07/12/2026: bỏ cache — DNSSEC Disabled dứt khoát cũng tra lại mỗi
+    # lần, không lấy từ cache.
     disabled = {"enabled": False, "valid": False, "status": "Not enabled",
                 "lookup_error": False, "details": {}}
-    result, cache_calls = _run_basic(monkeypatch, disabled)
+    result, doh_calls = _run_basic(monkeypatch, disabled)
     assert result['dnssec']['enabled'] is False
-    assert len(cache_calls) == 1, "DNSSEC Disabled dứt khoát vẫn cache như cũ"
+    assert result['dnssec']['status'] == 'Not enabled'
+    assert result.get('cached') is not True
+    first_calls = doh_calls['n']
+    assert first_calls >= 1
+    result2 = appmod.build_dns_basic_result(
+        'example.com', ['A'], include_dnssec=True, include_ssl=False)
+    assert result2.get('cached') is not True
+    assert doh_calls['n'] > first_calls, \
+        "không còn cache: lần 2 phải gọi DoH lại thay vì trả kết quả cũ"

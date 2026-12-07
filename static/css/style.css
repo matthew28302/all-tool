@@ -34,6 +34,13 @@
     --ui-accent-strong: var(--color-teal-700);
     --ui-accent-soft: #d9f2f2;
     --ui-accent-warm: var(--color-amber-500);
+    /* Trạng thái kết quả (nền sáng): đều ≥4.5:1 trên nền trắng —
+       ok #15803d 5.02:1, lỗi #b91c1c 6.47:1, cảnh báo #b45309 5.02:1, trung tính #475569 7.58:1.
+       Bản dark-terminal override lại các token này bằng màu sáng. */
+    --status-ok: #15803d;
+    --status-err: #b91c1c;
+    --status-warn: #b45309;
+    --status-neutral: #475569;
     /* Component */
     --ui-radius-sm: 8px;
     --ui-radius-md: 16px;
@@ -1758,9 +1765,19 @@
         .host-info-card.full { grid-column: 1 / -1; }
         .host-info-card .card-title { font-size: 0.8rem; color: #64748b; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.5px; }
         .host-info-card .card-value { font-size: 1.1rem; font-weight: 600; color: #1e293b; word-break: break-all; }
-        .host-info-card .card-value.highlight { color: #f59e0b; }
-        .host-info-card .card-value.success { color: #16a34a; }
+        .host-info-card .card-value.highlight { color: #0f766e; }
+        .host-info-card .card-value.success { color: var(--status-ok); }
         .host-info-card .card-value.error { color: #dc2626; }
+        /* Màu chữ trạng thái dùng chung cho kết quả Geo/Blacklist (qua token --status-*) */
+        .status-ok { color: var(--status-ok); }
+        .status-bad { color: var(--status-err); }
+        .status-warn { color: var(--status-warn); }
+        .status-neutral { color: var(--status-neutral); }
+        /* Kết luận trong card cần độ ưu tiên cao hơn .host-info-card .card-value */
+        .host-info-card .card-value.status-ok { color: var(--status-ok); }
+        .host-info-card .card-value.status-bad { color: var(--status-err); }
+        .host-info-card .card-value.status-warn { color: var(--status-warn); }
+        .host-info-card .card-value.status-neutral { color: var(--status-neutral); }
         .host-info-card .card-value.mono { font-family: monospace; font-size: 1rem; }
         .host-info-card .card-sub { font-size: 0.85rem; color: #64748b; margin-top: 4px; }
         

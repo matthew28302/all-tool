@@ -70,8 +70,8 @@ def test_dnsfix_n2_main_js_uses_direct_count():
 
 # --- L4: WHOIS lỗi từng phần không được cache -------------------------------
 # Gọi /api/whois 2 lần cùng body: lần 1 mock trả kết quả từng phần
-# (errors + note), lần 2 mock trả đủ dữ liệu. Nếu guard L4 đúng, lần 2
-# phải trả dữ liệu tươi (cached=false), không dính kết quả lỗi lần 1.
+# (errors + note), lần 2 mock trả đủ dữ liệu. 07/12/2026 bỏ cache kết
+# quả check nên lần 2 luôn tra lại thật và trả dữ liệu tươi.
 
 
 def _whois_result(domain, *, errors, note, creation=None, expiry=None,
@@ -115,8 +115,9 @@ def test_dnsfix_l4_whois_partial_result_not_cached(monkeypatch):
     assert calls['n'] == 2, "lần 2 phải gọi lại lookup_domain thay vì trả cache"
 
 
-def test_dnsfix_l4_whois_full_result_still_cached(monkeypatch):
-    """Kết quả WHOIS đầy đủ (không errors/note) vẫn được cache như cũ."""
+def test_dnsfix_l4_whois_full_result_not_cached(monkeypatch):
+    """07/12/2026: bỏ cache kết quả check — kết quả WHOIS đầy đủ cũng
+    phải tra lại mỗi lần, không trả từ cache."""
     domain = 'l4-full-xyz123.com'
     calls = {'n': 0}
 
@@ -131,62 +132,8 @@ def test_dnsfix_l4_whois_full_result_still_cached(monkeypatch):
 
     client.post('/api/whois', json=body)
     second = client.post('/api/whois', json=body).get_json()
-    assert second.get('cached') is True
-    assert calls['n'] == 1
-
-
-# --- L6 (cache): response bulk có item lỗi không được cache ---------------
-# Guard E8 mở rộng: bất kỳ item nào trong `results` có `error`
-# non-empty thì response là kết quả từng phần, không cache — nếu không,
-# Bulk SSL tra domain không tồn tại đúng lúc DoH chập chờn sẽ cache lỗi
-# 'connection reset' 300s dù DoH đã hồi phục. Test ở tầng decorator
-# với endpoint giả để không cần mạng thật.
-
-
-def test_dnsfix_l6_bulk_result_with_item_error_not_cached(monkeypatch):
-    import flask
-
-    calls = {'n': 0}
-    dummy = flask.Flask(__name__)
-
-    @dummy.route('/fake-bulk', methods=['POST'])
-    @appmod._cached_post_api()
-    def _fake_bulk():
-        calls['n'] += 1
-        return flask.jsonify({
-            'results': [
-                {'domain': 'khong-ton-tai-xyz123.com', 'error': 'Domain not found'},
-                {'domain': 'google.com', 'error': None},
-            ]}), 200
-
-    # Chạy decorator trên cache thật của app (cache_get/cache_set dùng
-    # chung _cache); body khác nhau giữa 2 test nên không đụng key.
-    client = dummy.test_client()
-    first = client.post('/fake-bulk', json={'domains': ['khong-ton-tai-xyz123.com']})
-    assert first.status_code == 200
-    second = client.post('/fake-bulk', json={'domains': ['khong-ton-tai-xyz123.com']})
-    assert second.get_json().get('cached') is not True
-    assert calls['n'] == 2, "response có item lỗi phải chạy lại, không trả cache"
-
-
-def test_dnsfix_l6_bulk_result_all_ok_still_cached(monkeypatch):
-    import flask
-
-    calls = {'n': 0}
-    dummy = flask.Flask(__name__)
-
-    @dummy.route('/fake-bulk-ok', methods=['POST'])
-    @appmod._cached_post_api()
-    def _fake_bulk_ok():
-        calls['n'] += 1
-        return flask.jsonify({
-            'results': [{'domain': 'google.com', 'error': None}]}), 200
-
-    client = dummy.test_client()
-    client.post('/fake-bulk-ok', json={'domains': ['google.com']})
-    second = client.post('/fake-bulk-ok', json={'domains': ['google.com']})
-    assert second.get_json().get('cached') is True
-    assert calls['n'] == 1
+    assert second.get('cached') is not True
+    assert calls['n'] == 2, "không còn cache: lần 2 phải gọi lại lookup_domain"
 
 
 # --- L6: _pre_resolve_host đối chiếu DoH ------------------------------------

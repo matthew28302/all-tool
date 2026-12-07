@@ -6,6 +6,7 @@ Tên test có tiền tố hostcheck_ để không đụng test của agent khác
 """
 import dns.exception
 import dns.resolver
+import pytest
 import requests
 
 import app as appmod
@@ -59,9 +60,8 @@ def _ipwho_success(isp='Google LLC'):
 
 
 def _setup_hostcheck_mocks(monkeypatch, doh_answers, requests_get):
-    """Tắt cache POST + mock UDP fail + DoH + requests.get."""
-    monkeypatch.setattr(appmod, 'cache_get', lambda key: None)
-    monkeypatch.setattr(appmod, 'cache_set', lambda key, value: None)
+    """Mock UDP fail + DoH + requests.get. 07/12/2026: không còn cache
+    kết quả check nên không cần tắt cache nữa."""
     monkeypatch.setattr(dns.resolver, 'Resolver', _FailingResolver)
     monkeypatch.setattr(appmod, '_DOH_HTTP', _FakeDohSession(doh_answers))
     monkeypatch.setattr(appmod.requests, 'get', requests_get)
@@ -385,10 +385,6 @@ class _NoNetworkHistorySession:
 
 
 def test_dnshistory_deadline_returns_partial_results(monkeypatch):
-    monkeypatch.setattr(appmod, 'cache_get', lambda key: None)
-    monkeypatch.setattr(appmod, 'cache_set', lambda key, value: None)
-    monkeypatch.setattr(appmod, 'dns_history_cache_get', lambda key: None)
-    monkeypatch.setattr(appmod, 'dns_history_cache_set', lambda key, value: None)
     monkeypatch.setattr(appmod, '_DNS_HISTORY_HTTP', _NoNetworkHistorySession())
 
     def _slow_mnemonic(domain, limit=1000):
@@ -420,14 +416,14 @@ def test_dnshistory_deadline_returns_partial_results(monkeypatch):
     elapsed = time.perf_counter() - t0
 
     assert resp.status_code == 200
-    assert elapsed < 22, f"history phải trả trong ~20s, thực tế {elapsed:.2f}s"
-    assert elapsed >= 19, f"trả về quá nhanh ({elapsed:.2f}s), deadline 20s chưa chạy hết?"
+    assert elapsed < 14, f"history phải trả trong ~12s, thực tế {elapsed:.2f}s"
+    assert elapsed >= 11, f"trả về quá nhanh ({elapsed:.2f}s), deadline 12s chưa chạy hết?"
     payload = resp.get_json()
     assert 'Một số nguồn chưa kịp trả' in (payload.get('note') or ''), \
         f"phải có note 'Một số nguồn chưa kịp trả', nhận {payload.get('note')!r}"
     by_id = {source['id']: source for source in payload['sources']}
     assert by_id['mnemonic']['status'] == 'error'
-    assert 'Hết thời gian chờ (20 giây)' in by_id['mnemonic']['error']
+    assert 'Hết thời gian chờ (12 giây)' in by_id['mnemonic']['error']
     assert by_id['robtex']['record_count'] == 1, 'nguồn nhanh (robtex) vẫn phải có dữ liệu'
     assert payload['total_records'] >= 1
 

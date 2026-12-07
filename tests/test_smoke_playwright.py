@@ -1,4 +1,4 @@
-"""Smoke test Playwright cho 11 tab (P3-7).
+"""Smoke test Playwright cho 13 tab (P3-7).
 
 Chạy server waitress thật trên cổng 2807 (không dùng 2803 đang chạy sẵn),
 mở homepage bằng chromium_headless_shell đã cài sẵn trong máy, bấm từng tab
@@ -6,6 +6,7 @@ và kiểm tra panel tương ứng hiển thị. Không gọi API mạng ngoài.
 """
 import glob
 import os
+import re
 import subprocess
 import sys
 import time
@@ -19,7 +20,7 @@ VENV_BIN = os.path.join(REPO_ROOT, '.venv-test', 'bin')
 BASE_URL = 'http://127.0.0.1:2807'
 
 TAB_IDS = ['dns', 'bulkdns', 'bulkssl', 'dnshistory', 'sslcheck', 'hostcheck',
-           'emailauth', 'mailtest', 'ssl', 'ssldecoder', 'freessl']
+           'geocheck', 'blacklist', 'emailauth', 'mailtest', 'ssl', 'ssldecoder', 'freessl']
 
 
 def _headless_shell_path():
@@ -77,14 +78,14 @@ def test_homepage_loads(server):
             browser.close()
 
 
-def test_all_eleven_tabs_switch(server):
+def test_all_thirteen_tabs_switch(server):
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=_headless_shell_path())
         try:
             page = browser.new_page(viewport={'width': 1280, 'height': 800})
             page.goto(server + '/', wait_until='domcontentloaded')
             buttons = page.locator('.tab-btn[data-tab]')
-            assert buttons.count() == 11, f'đếm được {buttons.count()} tab, kỳ vọng 11'
+            assert buttons.count() == 13, f'đếm được {buttons.count()} tab, kỳ vọng 13'
             for tab_id in TAB_IDS:
                 page.locator(f'.tab-btn[data-tab="{tab_id}"]').click()
                 panel = page.locator(f'#tab-{tab_id}')
@@ -94,7 +95,11 @@ def test_all_eleven_tabs_switch(server):
 
 
 def test_dns_tab_shows_lookup_error_banner(server):
-    """Trên máy này UDP DNS bị chặn -> check DNS phải hiện banner lỗi, không bảng trống."""
+    """Trên máy này UDP DNS bị chặn -> check DNS không được hiện bảng trống.
+    Từ 07/12/2026 DoH fallback cứu được 4/25 resolver nên detail check
+    trả kết quả từng phần (tỉ lệ N/25) thay vì banner lỗi; nếu DoH cũng
+    chập chờn thì banner 'Không kiểm tra được DNS' phải hiện. Cả hai
+    trường hợp đều phải có nội dung rõ ràng, không bảng trống."""
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=_headless_shell_path())
         try:
@@ -103,9 +108,11 @@ def test_dns_tab_shows_lookup_error_banner(server):
             page.locator('.tab-btn[data-tab="dns"]').click()
             page.fill('#domainInput', 'google.com')
             page.locator('#checkDnsBtn').click()
-            # Chờ kết quả render (detail mode mặc định, 25 resolver fail nhanh)
+            # Chờ kết quả render (detail mode mặc định)
             page.wait_for_selector('#results.show', timeout=30000)
             body_text = page.locator('#tab-dns').inner_text()
-            assert 'Không kiểm tra được DNS' in body_text
+            assert ('Không kiểm tra được DNS' in body_text
+                    or re.search(r'\d+/25', body_text)), \
+                'detail check phải hiện banner lỗi hoặc tỉ lệ N/25, không được bảng trống'
         finally:
             browser.close()

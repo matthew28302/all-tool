@@ -93,6 +93,7 @@
     --status-err: #f87171;
     --status-err-bg: #1f0d0d;
     --status-err-line: #5b1d1d;
+    --status-neutral: #94a3b8;
     /* --- Radius polish.css --- */
     --radius-outer: 2px;
     --radius-panel: 2px;
@@ -1279,3 +1280,8 @@ div[style*="#fffbeb"] {
     }
     .brand { padding: 0 8px 6px; }
 }
+
+/* Trạng thái trên nền tối: giữ màu sáng gốc (đủ tương phản trên panel tối:
+   #4ade80 10.44:1, #f87171 6.58:1, #fbbf24 10.90:1, #94a3b8 7.09:1) */
+.host-info-card .card-value.highlight { color: #f59e0b; }
+.host-info-card .card-value.success { color: var(--status-ok); }

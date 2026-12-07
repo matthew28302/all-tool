@@ -1,0 +1,307 @@
+/* ============================================================
+   Original theme — giao diện theo bản gốc (HEAD 9caa050),
+   áp dụng cho app hiện tại đủ 13 tab. File này load SAU CÙNG
+   nên ghi đè mọi lớp theme trước đó (kể cả compact + dark).
+   Giá trị lấy từ CSS gốc: nút padding 14px 24px, input
+   padding 14px 18px, nav padding 12px 16px, nút chính xanh
+   dương #0ea5e9, nav chỉ chữ không icon, không có brand block.
+   Giao diện mặc định hiển thị ở ~90% (07/12, user không muốn
+   phải zoom tay): zoom 0.9 trên body.
+   ============================================================ */
+
+/* 0. Hiển thị mặc định ~90% như user xem (đỡ phải zoom tay) */
+body {
+    zoom: 0.9;
+}
+
+/* 1. Bản gốc không có brand block trên sidebar */
+.brand,
+.brand-rule {
+    display: none !important;
+}
+
+/* 2. Nav chỉ chữ, không icon (bản gốc) */
+.tab-nav .tab-btn .icon,
+.tab-nav .tab-btn svg {
+    display: none !important;
+}
+.tab-nav .tab-btn {
+    min-height: 0 !important;
+    padding: 12px 16px !important;
+    font-size: 0.95rem !important;
+}
+
+/* 3. Nút to như bản gốc; nút chính theo tông xanh ngọc dịu nhẹ
+   (07/12, user yêu cầu toàn bộ tab theo tông này): teal #0f766e,
+   chữ trắng đạt tương phản 5.47:1, hover #115e59. */
+:root {
+    --c-btn-height: 50px;
+}
+.btn {
+    min-height: 50px !important;
+    padding: 14px 24px !important;
+    border-radius: 10px !important;
+    font-size: 0.95rem !important;
+}
+.btn-primary {
+    background: #0f766e !important;
+}
+.btn-primary:hover {
+    background: #115e59 !important;
+}
+.btn-mode {
+    min-height: 46px !important;
+    padding: 12px 16px !important;
+}
+.dns-actions .btn,
+.dns-search-row .btn {
+    padding: 14px 24px !important;
+}
+
+/* 4. Input to như bản gốc, focus viền xanh ngọc #0f766e
+   (đạt 5.47:1 trên nền trắng — đủ chuẩn 3:1 cho focus ring). */
+.search-input,
+.dns-input,
+.freessl-input,
+.bulk-input,
+.tab-select {
+    padding: 14px 18px !important;
+    font-size: 1rem !important;
+    border-width: 2px !important;
+    border-radius: 10px !important;
+}
+.search-input:focus,
+.dns-input:focus,
+.freessl-input:focus,
+.bulk-input:focus {
+    border-color: #0f766e !important;
+}
+
+/* 5. Chip loại bản ghi to như bản gốc */
+.chip {
+    min-height: 46px !important;
+    padding: 12px 18px !important;
+    border-radius: 10px !important;
+}
+
+/* 6. Tông xanh ngọc dịu nhẹ — áp cho toàn bộ tab (07/12).
+   Nền trang + khung nhập + card ngả xanh ngọc rất nhạt,
+   chip chọn cùng một tông teal với nút chính. */
+body {
+    background: #eef6f5 !important;
+}
+:root {
+    --dns-chip-bg-checked: #0f766e;
+    --dns-chip-bg-checked-hover: #115e59;
+    --dns-chip-border-hover: #0f766e;
+    --dns-chip-border-checked: #115e59;
+}
+.search-box {
+    background: #e7f2f0 !important;
+}
+.host-info-card {
+    background: #f2f8f7 !important;
+}
+.hostcheck-header h2 .icon {
+    color: #0f766e;
+}
+
+/* 8. Thanh bên dạng lưới 3 cột — ô vuông to (07/12, theo ý user).
+   Lưới 2 cột không thể vừa nút to vừa không cuộn ở cửa sổ thấp:
+   13 ô xếp 2 cột = 7 hàng, ô to là vượt chiều cao. Chuyển sang
+   3 cột (2 tiêu đề nhóm + 5 hàng ô): ô vuông tối đa 104px, icon
+   trên, chữ dưới (tối đa 2 dòng). Sidebar rộng 348px cho vừa lưới.
+   Cỡ ô tự co theo chiều cao cửa sổ: (100vh - 112px) / 5 để luôn
+   vừa đúng 1 màn hình, không bao giờ hiện thanh cuộn.
+   (Lưu ý kỹ thuật: body đang zoom 0.9 nên 100vh tính theo px hiển
+   thị, khớp đúng công thức — đã đo thực tế, không chia 0.9.)
+   Mobile (<981px) vẫn dùng select nên không ảnh hưởng. */
+@media (min-width: 981px) {
+    .tab-nav {
+        width: 348px !important;
+        display: grid !important;
+        grid-template-columns: repeat(3, min(104px, calc((100vh - 112px) / 5)));
+        justify-content: center;
+        align-content: start;
+        gap: 6px !important;
+        padding: 8px 12px !important;
+    }
+    /* label ẩn của select không được chiếm ô lưới */
+    .tab-nav .visually-hidden {
+        display: none !important;
+    }
+    .nav-group-header {
+        grid-column: 1 / -1;
+        padding: 6px 4px 2px !important;
+        margin-top: 2px !important;
+        text-align: center !important;
+    }
+    .nav-group-header:first-child {
+        padding-top: 4px !important;
+    }
+    .nav-divider {
+        display: none !important;
+    }
+    .tab-nav .tab-btn {
+        width: min(104px, calc((100vh - 112px) / 5)) !important;
+        height: min(104px, calc((100vh - 112px) / 5)) !important;
+        min-height: 0 !important;
+        padding: 6px 4px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 6px !important;
+        font-size: 0.85rem !important;
+        line-height: 1.25 !important;
+        font-weight: 600 !important;
+        text-align: center !important;
+        white-space: normal !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 12px !important;
+        background: #fff !important;
+        color: #334155 !important;
+    }
+    /* hiện lại icon (mục 2 đã ẩn), đặt trên chữ */
+    .tab-nav .tab-btn .icon,
+    .tab-nav .tab-btn svg {
+        display: flex !important;
+    }
+    .tab-nav .tab-btn .icon {
+        width: 26px !important;
+        height: 26px !important;
+        color: #0f766e !important;
+    }
+    .tab-nav .tab-btn svg {
+        width: 26px !important;
+        height: 26px !important;
+    }
+    .tab-nav .tab-btn:hover {
+        background: #e7f2f0 !important;
+        border-color: #0f766e !important;
+    }
+    .tab-nav .tab-btn.active {
+        background: #d9f2f2 !important;
+        border-color: #0f766e !important;
+        color: #0f766e !important;
+    }
+    .tab-nav .tab-btn.active .icon {
+        color: #0f766e !important;
+    }
+}
+
+/* 9. Nội dung tab gọn + chữ nhỏ hơn (07/12, user yêu cầu + tự đánh giá).
+   Nhận xét: nội dung trông "thô ráp" vì mọi thứ đều quá khổ so với
+   thanh bên đã gọn — tiêu đề 1.8rem, nút cao 50px, input padding
+   14px, chip 46px, card padding 32px + bo 24px, chữ 1rem khắp nơi.
+   Thu lại một nấc cho đồng điệu với thanh bên, giữ nguyên màu teal
+   và bố cục: tiêu đề 1.8→1.35rem, nút 50→42px, input 14→10px,
+   chip 46→36px, card 32→22px + bo 24→16px, chữ nội dung 1→0.92rem.
+   Màu chữ không đổi nên tương phản vẫn đạt như đã kiểm trước đó. */
+.tab-content {
+    padding: 22px !important;
+    border-radius: 16px !important;
+    font-size: 0.92rem !important;
+}
+.dns-header h2,
+.ssl-header h2,
+.hostcheck-header h2,
+.sslcheck-header h2,
+.ssldecoder-header h2,
+.freessl-header h2 {
+    font-size: 1.35rem !important;
+    margin-bottom: 4px !important;
+}
+.dns-panel-title {
+    font-size: 1.3rem !important;
+}
+.btn {
+    min-height: 42px !important;
+    padding: 10px 18px !important;
+    font-size: 0.88rem !important;
+}
+.btn-mode {
+    min-height: 40px !important;
+    padding: 9px 14px !important;
+}
+.dns-actions .btn,
+.dns-search-row .btn {
+    padding: 10px 18px !important;
+}
+.search-input,
+.dns-input,
+.freessl-input,
+.bulk-input,
+.tab-select {
+    padding: 10px 14px !important;
+    font-size: 0.92rem !important;
+}
+.chip {
+    min-height: 36px !important;
+    padding: 7px 13px !important;
+    border-radius: 8px !important;
+}
+.search-box {
+    padding: 14px !important;
+}
+.dns-card {
+    border-radius: 14px !important;
+}
+
+/* 10. Đẹp + mượt hơn sau khi rà 13 tab (07/12, user yêu cầu).
+   - Thẻ nội dung ôm sát nội dung thay vì căng hết màn hình:
+     trước đây tab nào chưa có kết quả cũng là một mảng trắng lớn
+     trống; giờ thẻ chỉ cao bằng nội dung, phần trống bên dưới là
+     nền xanh ngọc nhạt của trang. Nội dung dài vẫn cuộn trong thẻ
+     như cũ (max-height trừ 2 lề 24px).
+   - Bulk DNS/SSL: ô nhập bị cắt chữ gợi ý (chỉ thấy 2,5 dòng) vì
+     min-height bị compact.css đè còn 40px — nâng lên 110px (~4 dòng).
+   - Ô tab có chuyển động mượt: đổi màu/viền trong 0.18s, rê chuột
+     nhấc lên 2px; chuyển tab có hiệu ứng mờ dần + trượt nhẹ 0.22s
+     (chỉ transform + opacity, tôn trọng prefers-reduced-motion).
+   - focus-visible: viền teal 2px cho mọi nút/ô nhập/chip khi tab
+     bằng bàn phím.
+   - FreeSSL: dòng mô tả dưới tiêu đề bị căn giữa lệch với tiêu đề
+     (do margin auto) — kéo về thẳng hàng trái. */
+.tab-content {
+    flex: 0 1 auto !important;
+    max-height: calc(100% - 48px) !important;
+}
+.bulk-input {
+    min-height: 110px !important;
+}
+.tab-nav .tab-btn {
+    transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+.tab-nav .tab-btn:hover {
+    transform: translateY(-2px);
+}
+.tab-nav .tab-btn.active {
+    transform: none;
+}
+.tab-content.active {
+    animation: tabFade .22s ease;
+}
+@keyframes tabFade {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.tab-nav .tab-btn:focus-visible,
+.btn:focus-visible,
+.btn-mode:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.chip:focus-visible,
+.dns-section-chip:focus-visible {
+    outline: 2px solid #0f766e !important;
+    outline-offset: 2px !important;
+}
+.freessl-header p {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    .tab-content.active { animation: none !important; }
+    .tab-nav .tab-btn { transition: none !important; }
+}
