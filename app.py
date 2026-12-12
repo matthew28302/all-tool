@@ -6057,6 +6057,7 @@ def _get_or_restore_ssl_session(session_id: str) -> Optional[dict]:
             # 13/12/2026: mang theo kết quả lần check trước để status
             # endpoint trả lại cho poller sau khi server restart.
             "last_check_results": record.get('last_check_results') or [],
+            "auth_ns_check": record.get('auth_ns_check') or [],
             "dns_cache_clear": record.get('dns_cache_clear') or [],
         }
 
@@ -6195,6 +6196,147 @@ def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> t
         except Exception:
             continue
     return [], True
+
+
+def _doh_first_success(domain: str, record_type: str) -> List[str]:
+    """Tra cứu 1 bản ghi qua DoH JSON — thử Google trước, chỉ khi lỗi
+    mạng/HTTP mới thử Cloudflare. Trả [] khi trả lời dứt khoát là
+    không có bản ghi (no_records) hoặc cả 2 đều lỗi. Không cache qua
+    request (quy tắc không cache kết quả check)."""
+    for doh_url, server_ip, server_name in (
+            ('https://dns.google/resolve', '8.8.8.8', 'Google Public DNS'),
+            ('https://cloudflare-dns.com/dns-query', '1.1.1.1', 'Cloudflare DNS')):
+        res = _doh_record_query(domain, record_type, server_ip, server_name, doh_url)
+        if res['status'] == 'success':
+            return [str(r).strip() for r in (res.get('records') or []) if str(r).strip()]
+        if res['status'] == 'no_records':
+            return []
+    return []
+
+
+def _discover_zone_ns(challenge_domain: str) -> tuple:
+    """Tìm nameserver quản lý (authoritative) của zone chứa domain.
+    Trả (ns_hostnames, True) khi tìm được, ([], False) khi không.
+    Hỏi NS qua DoH (Google rồi Cloudflare khi lỗi mạng). NS query cho
+    tên không phải apex trả no_records dứt khoát nên bóc dần label
+    trái (www.example.com -> example.com), dừng ở 2 label — không
+    bao giờ hỏi NS của public suffix. Không cache qua request."""
+    labels = [l for l in _host_to_ascii(challenge_domain).strip().rstrip('.').split('.') if l]
+    if len(labels) < 2:
+        return [], False
+    for start in range(len(labels) - 1):
+        candidate = '.'.join(labels[start:])
+        hosts = _doh_first_success(candidate, 'NS')
+        if hosts:
+            return [h.rstrip('.') for h in hosts], True
+        # [] cả khi no_records lẫn khi cả 2 provider đều lỗi — cứ bóc
+        # tiếp label; tới apex mà vẫn [] thì discovery coi như thất bại.
+    return [], False
+
+
+def _resolve_ns_ips(ns_host: str) -> List[str]:
+    """IP (A rồi AAAA) của 1 NS hostname qua DoH. Trả [] khi không
+    tra được IP nào — NS đó sẽ được ghi 'no_ip' ở kết quả."""
+    for rtype in ('A', 'AAAA'):
+        ips = _doh_first_success(ns_host, rtype)
+        if ips:
+            return ips
+    return []
+
+
+def _query_one_auth_ns(dns_name: str, ns_ip: str) -> tuple:
+    """Hỏi TXT trực tiếp 1 NS IP (authoritative, không qua resolver
+    đệ quy). Trả (kind, values): 'values' = có TXT; 'negative' =
+    trả lời dứt khoát không có TXT (NoAnswer/NXDOMAIN); 'error' =
+    timeout/không liên lạc được."""
+    try:
+        resolver = dns.resolver.Resolver(configure=False)
+        resolver.cache = None
+        resolver.nameservers = [ns_ip]
+        resolver.timeout = 1.5
+        resolver.lifetime = 2.0
+        answers = resolver.resolve(dns_name, 'TXT')
+        found = []
+        for rdata in answers:
+            for s in rdata.strings:
+                found.append(s.decode() if isinstance(s, bytes) else str(s))
+        return ('values', found)
+    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+        return ('negative', [])
+    except Exception:
+        return ('error', [])
+
+
+def _check_txt_authoritative(dns_name: str, expected_value: str, challenge_domain: str) -> dict:
+    """Pre-check TXT đúng cách Let's Encrypt kiểm tra: hỏi trực tiếp
+    nameserver quản lý (authoritative) của zone, KHÔNG qua resolver
+    công cộng (Google 8.8.8.8, Cloudflare 1.1.1.1, OpenDNS, Quad9 —
+    LE không dùng chúng). LE chạy resolver đệ quy riêng (Unbound qua
+    Boulder/bdns), đi từ root xuống zone rồi hỏi thẳng NS quản lý;
+    chỉ quan sát TTL tối đa 60s nên không có cache nào để purge —
+    NS quản lý là nguồn sự thật (source of truth).
+    Quy tắc verdict (theo LE community/docs):
+    - ok khi giá trị TXT đúng có trên MỌI NS quản lý đã trả lời;
+    - NS nào trả lời dứt khoát là không có (NOERROR không TXT đúng,
+      hoặc NXDOMAIN) -> NOT ok (LE lấy negative từ 1 server là đủ);
+    - không NS nào trả lời được -> lookup_error (không kết luận).
+    Trả {"group", "values", "lookup_error", "all_ok"}; "group" là
+    {"dns_name", "nameservers": [{"ns", "ips", "ip", "ok", "values",
+    "error", "responded"}], "fallback", "fallback_detail"} để
+    frontend vẽ từng NS. Khi không tìm được NS quản lý (cả 2 DoH
+    đều lỗi) thì fallback về tra TXT qua DNS công cộng cũ để tool
+    vẫn chạy thay vì hỏng hẳn."""
+    group = {"dns_name": dns_name, "nameservers": [], "fallback": False, "fallback_detail": ""}
+    ns_hosts, found_ns = _discover_zone_ns(challenge_domain)
+    if not found_ns or not ns_hosts:
+        vals, lookup_err = _query_txt_values(dns_name)
+        group["fallback"] = True
+        group["fallback_detail"] = ("Không tra được nameserver quản lý của zone (lỗi DNS), "
+                                     "đã kiểm tra qua DNS công cộng thay thế — kết quả này "
+                                     "không phản ánh đúng những gì Let's Encrypt thấy.")
+        return {"group": group, "values": vals, "lookup_error": lookup_err,
+                "all_ok": (expected_value in vals) and not lookup_err}
+    # IP của từng NS (song song) rồi hỏi TXT trực tiếp từng IP (song song).
+    with ThreadPoolExecutor(max_workers=max(1, len(ns_hosts))) as pool:
+        ip_map = dict(zip(ns_hosts, pool.map(_resolve_ns_ips, ns_hosts)))
+    per_ns = {}
+    for host in ns_hosts:
+        per_ns[host] = {"ns": host, "ips": ip_map.get(host) or [], "ip": None,
+                        "ok": False, "values": [], "error": None, "responded": False}
+    jobs = [(host, ip) for host in ns_hosts for ip in (ip_map.get(host) or [])]
+    if jobs:
+        def _one(job):
+            host, ip = job
+            return host, ip, _query_one_auth_ns(dns_name, ip)
+
+        with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+            futs = {pool.submit(_one, j): j for j in jobs}
+            _done, _not_done = wait(futs, timeout=2.5)
+            for fut in _done:
+                host, ip, (kind, vals) = fut.result()
+                entry = per_ns[host]
+                if kind == 'error':
+                    continue
+                entry["responded"] = True
+                if entry["ip"] is None:
+                    entry["ip"] = ip
+                for v in vals:
+                    if v not in entry["values"]:
+                        entry["values"].append(v)
+    values = []
+    for host in ns_hosts:
+        entry = per_ns[host]
+        if not entry["responded"]:
+            entry["error"] = "no_response" if entry["ips"] else "no_ip"
+        else:
+            entry["ok"] = expected_value in entry["values"]
+        values.extend(entry["values"])
+    values = list(dict.fromkeys(values))
+    responded = [per_ns[h] for h in ns_hosts if per_ns[h]["responded"]]
+    lookup_error = len(responded) == 0
+    all_ok = (not lookup_error) and all(e["ok"] for e in responded)
+    group["nameservers"] = [per_ns[h] for h in ns_hosts]
+    return {"group": group, "values": values, "lookup_error": lookup_error, "all_ok": all_ok}
 
 
 def _acme_status_to_str(status_obj) -> str:
@@ -6435,7 +6577,7 @@ def _sync_session_to_store(session_id: str, force: bool = False) -> None:
             # restart/reload poller vẫn vẽ lại được (trước đây chỉ có
             # _patch trực tiếp trong check-challenge ghi 2 trường này).
             "last_check_results": sess.get("last_check_results", []),
-            "dns_cache_clear": sess.get("dns_cache_clear", []),
+            "auth_ns_check": sess.get("auth_ns_check", []),
         }
     _patch_issued_ssl_record_by_session(session_id, updates)
 
@@ -6499,6 +6641,7 @@ def _build_pending_ssl_record(sess: dict, session_id: str) -> dict:
         "created_at": datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         "last_check_at": None,
         "last_check_results": [],
+        "auth_ns_check": [],
         "dns_cache_clear": [],
         "progress_logs": sess.get('progress_logs', []),
         "progress_text": sess.get('progress_text', 'Đang chờ xác thực'),
@@ -6835,7 +6978,7 @@ def api_ssl_free_check_challenge():
                     "message": "Session đang xử lý ở background. Vui lòng chờ vài giây...",
                     "results": [],
                     "last_check_results": sess.get('last_check_results') or [],
-                    "dns_cache_clear": sess.get('dns_cache_clear') or [],
+                    "auth_ns_check": sess.get('auth_ns_check') or [],
                     "domains": sess.get('domains', []),
                     "progress_logs": sess.get('progress_logs', []),
                     "current_run_id": sess.get('current_run_id'),
@@ -6849,7 +6992,7 @@ def api_ssl_free_check_challenge():
         challenges = sess['challenges']
         challenge_type = sess['challenge_type']
         results = []
-        dns_cache_clear_results = []
+        auth_ns_results = []
 
         with _ssl_sessions_lock:
             if session_id in _ssl_sessions:
@@ -6860,32 +7003,27 @@ def api_ssl_free_check_challenge():
             "status": "processing",
         })
 
-        dns_lookup_cache: Dict[str, List[str]] = {}
+        # 13/12/2026 (phase 3): pre-check hỏi trực tiếp nameserver quản
+        # lý (authoritative) — đúng cách Let's Encrypt kiểm tra (LE chạy
+        # resolver riêng, hỏi thẳng NS quản lý, không dùng Google/
+        # Cloudflare/OpenDNS/Quad9). Bỏ hẳn vòng tra 5 resolver công
+        # cộng + cache-clear khỏi đường check (chúng chậm — OpenDNS/
+        # Quad9 hay timeout — mà LE không bao giờ hỏi tới).
+        auth_lookup: Dict[str, dict] = {}
         if challenge_type == 'dns-01':
-            dns_names = sorted(set(ch.get('dns_name') for ch in challenges if ch.get('dns_name')))
+            dns_info = {}
+            for ch in challenges:
+                if ch.get('dns_name'):
+                    dns_info[ch['dns_name']] = (ch.get('domain') or '', ch.get('dns_value') or '')
 
-            # 13/12/2026: tra TXT (quyết định verdict) và tra lại DNS công
-            # cộng (chỉ tham khảo, KHÔNG ảnh hưởng verdict) chạy SONG SONG.
-            # Trước đây cache-clear chạy TRƯỚC rồi mới tra TXT nên một
-            # lượt check tốn tới ~17s; giờ tổng ~ bằng nhánh chậm nhất.
             def _check_single_challenge(dname: str):
-                with ThreadPoolExecutor(max_workers=2) as inner:
-                    fut_txt = inner.submit(_query_txt_values, dname)
-                    fut_cc = inner.submit(_request_public_dns_cache_clear, dname)
-                    txt_vals, txt_lookup_error = fut_txt.result()
-                    try:
-                        targets = fut_cc.result(timeout=5)
-                    except Exception:
-                        targets = []
-                return dname, targets, txt_vals, txt_lookup_error
+                ch_domain, expected = dns_info.get(dname, ('', ''))
+                return dname, _check_txt_authoritative(dname, expected, ch_domain)
 
-            with ThreadPoolExecutor(max_workers=max(1, len(dns_names))) as pool:
-                for dname, targets, txt_vals, txt_lookup_error in pool.map(_check_single_challenge, dns_names):
-                    dns_cache_clear_results.append({
-                        "dns_name": dname,
-                        "targets": targets,
-                    })
-                    dns_lookup_cache[dname] = (txt_vals, txt_lookup_error)
+            with ThreadPoolExecutor(max_workers=max(1, len(dns_info))) as pool:
+                for dname, res in pool.map(_check_single_challenge, sorted(dns_info)):
+                    auth_ns_results.append(res["group"])
+                    auth_lookup[dname] = res
 
         for ch in challenges:
             ch_domain = ch['domain']
@@ -6896,17 +7034,39 @@ def api_ssl_free_check_challenge():
                 expected_value = ch['dns_value']
                 dns_name = ch['dns_name']
                 try:
-                    found_values, lookup_error = dns_lookup_cache.get(dns_name, ([], False))
-                    if lookup_error:
-                        # F4: lookup lỗi thì báo rõ, đừng nói 'Tìm được: Không có'.
-                        detail = ("Không tra cứu được bản ghi TXT (lỗi DNS — không liên lạc được "
-                                  "resolver). Chưa kết luận được bản ghi đã có hay chưa; kiểm tra "
-                                  "lại mạng DNS rồi bấm Pre-check lại.")
-                    elif expected_value in found_values:
+                    info = auth_lookup.get(dns_name) or {"values": [], "lookup_error": False,
+                                                         "all_ok": False, "group": {}}
+                    found_values = info["values"]
+                    lookup_error = info["lookup_error"]
+                    group = info.get("group") or {}
+                    if group.get("fallback"):
+                        # Không tìm được NS quản lý: verdict theo DNS công cộng cũ.
+                        if lookup_error:
+                            # F4: lookup lỗi thì báo rõ, đừng nói 'Tìm được: Không có'.
+                            detail = ("Không tra cứu được bản ghi TXT (lỗi DNS — không liên lạc được "
+                                      "resolver). Chưa kết luận được bản ghi đã có hay chưa; kiểm tra "
+                                      "lại mạng DNS rồi bấm Pre-check lại.")
+                        elif expected_value in found_values:
+                            ok = True
+                            detail = f"Tìm thấy TXT record đúng: {expected_value}"
+                        else:
+                            detail = f"Chưa thấy giá trị đúng. Tìm được: {found_values or 'Không có'} | Cần: {expected_value}"
+                    elif lookup_error:
+                        detail = ("Không liên lạc được nameserver quản lý nào của zone "
+                                  "(lỗi DNS/timeout). Chưa kết luận được bản ghi đã có hay chưa; "
+                                  "kiểm tra lại mạng DNS rồi bấm Pre-check lại.")
+                    elif info.get("all_ok"):
                         ok = True
-                        detail = f"Tìm thấy TXT record đúng: {expected_value}"
+                        ns_list = group.get("nameservers") or []
+                        detail = (f"Tìm thấy TXT đúng trên mọi nameserver quản lý "
+                                  f"({len(ns_list)} NS): {expected_value}")
                     else:
-                        detail = f"Chưa thấy giá trị đúng. Tìm được: {found_values or 'Không có'} | Cần: {expected_value}"
+                        ns_list = group.get("nameservers") or []
+                        missing = [n.get("ns") for n in ns_list
+                                   if n.get("responded") and not n.get("ok")]
+                        detail = (f"Chưa có giá trị đúng trên mọi nameserver quản lý "
+                                  f"({', '.join(missing) or '—'} chưa có). "
+                                  f"Tìm được: {found_values or 'Không có'} | Cần: {expected_value}")
                 except Exception as e:
                     detail = "Không tra cứu được bản ghi TXT (lỗi DNS)."
 
@@ -6946,20 +7106,20 @@ def api_ssl_free_check_challenge():
                     detail = f"Lỗi HTTP: {str(e)}"
 
             results.append({"domain": ch_domain, "type": challenge_type, "ok": ok, "detail": detail,
-                            "lookup_error": bool(challenge_type == 'dns-01' and dns_lookup_cache.get(ch.get('dns_name'), ([], False))[1])})
+                            "lookup_error": bool(challenge_type == 'dns-01' and (auth_lookup.get(ch.get('dns_name')) or {}).get('lookup_error'))})
 
         all_ok = all(r['ok'] for r in results)
         if not all_ok:
             _append_session_log(session_id, f'Pre-check chưa đạt ({sum(1 for x in results if x.get("ok"))}/{len(results)}).', 'error')
             _set_session_status(session_id, 'pending', {
                 "last_check_results": results,
-                "dns_cache_clear": dns_cache_clear_results,
+                "auth_ns_check": auth_ns_results,
             })
             _patch_issued_ssl_record_by_session(session_id, {
                 "status": "pending",
                 "last_check_at": datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
                 "last_check_results": results,
-                "dns_cache_clear": dns_cache_clear_results,
+                "auth_ns_check": auth_ns_results,
             })
             # 13/12/2026: ép đồng bộ store ngay (kèm progress_logs) để
             # restart/reload sau đó vẫn còn đủ dữ liệu cho poller.
@@ -6967,7 +7127,7 @@ def api_ssl_free_check_challenge():
             return jsonify({
                 "results": results,
                 "all_ok": False,
-                "dns_cache_clear": dns_cache_clear_results,
+                "auth_ns_check": auth_ns_results,
                 "status": "pending",
             }), 200
 
@@ -6995,7 +7155,7 @@ def api_ssl_free_check_challenge():
                         "status": "invalid",
                         "last_error": acme_error,
                         "last_check_results": results,
-                        "dns_cache_clear": dns_cache_clear_results,
+                        "auth_ns_check": auth_ns_results,
                     })
                     # 13/12/2026: ép đồng bộ store ngay (xem nhánh trên).
                     _sync_session_to_store(session_id, force=True)
@@ -7010,13 +7170,13 @@ def api_ssl_free_check_challenge():
         _append_session_log(session_id, 'Pre-check đạt. Đã gửi challenge, bắt đầu xác thực tự động...', 'success')
         _set_session_status(session_id, 'processing', {
             "last_check_results": results,
-            "dns_cache_clear": dns_cache_clear_results,
+            "auth_ns_check": auth_ns_results,
         })
         _patch_issued_ssl_record_by_session(session_id, {
             "status": "processing",
             "last_check_at": datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             "last_check_results": results,
-            "dns_cache_clear": dns_cache_clear_results,
+            "auth_ns_check": auth_ns_results,
         })
         # 13/12/2026: ép đồng bộ store ngay (xem nhánh trên).
         _sync_session_to_store(session_id, force=True)
@@ -7052,7 +7212,7 @@ def api_ssl_free_check_challenge():
             "auto_finalized": False,
             "status": "processing",
             "domains": sess.get('domains', []),
-            "dns_cache_clear": dns_cache_clear_results,
+            "auth_ns_check": auth_ns_results,
             "progress_logs": sess.get('progress_logs', []),
             "current_run_id": new_run_id,
         }), 200
@@ -7358,7 +7518,7 @@ def api_ssl_free_session_status(session_id):
             # sau mỗi lần poll — trước đây status không trả 2 trường này
             # nên kết quả pre-check bị poller xóa sau ~2s.
             "last_check_results": sess.get('last_check_results') or [],
-            "dns_cache_clear": sess.get('dns_cache_clear') or [],
+            "auth_ns_check": sess.get('auth_ns_check') or [],
             "result": sess.get('result') if sess.get('status') == 'issued' else None,
         }
         return jsonify(payload), 200
