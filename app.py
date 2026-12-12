@@ -4956,13 +4956,17 @@ DNS_CACHE_CLEAR_TARGETS = [
         "provider": "OpenDNS (Cisco)",
         "label": "208.67.222.222",
         "resolver_ip": "208.67.222.222",
-        "doh_url": None,
+        # 13/12/2026: trước đây không có DoH nên từ Render luôn timeout
+        # (UDP 208.67.222.222 bị chặn) -> luôn báo fail. OpenDNS có DoH
+        # JSON API tại doh.opendns.com.
+        "doh_url": "https://doh.opendns.com/dns-query",
     },
     {
         "provider": "Quad9",
         "label": "9.9.9.9",
         "resolver_ip": "9.9.9.9",
-        "doh_url": None,
+        # 13/12/2026: như OpenDNS — Quad9 có DoH JSON tại dns.quad9.net.
+        "doh_url": "https://dns.quad9.net/dns-query",
     },
 ]
 
@@ -5773,12 +5777,14 @@ def _request_public_dns_cache_clear(dns_name: str) -> List[dict]:
 
     # pool.map() không timeout + `with` shutdown(wait=True) sẽ kẹt theo
     # task treo; mỗi target đã giới hạn DNS 1.2s + DoH 1.8s nên deadline
-    # tổng 10s là đủ — target quá hạn ghi fail/timeout thay vì treo.
+    # tổng 4s là đủ — target quá hạn ghi fail/timeout thay vì treo.
+    # 13/12/2026: 10s -> 4s (hàm này chỉ mang tính tham khảo, không ảnh
+    # hưởng verdict; đừng để nó kéo dài cả lượt pre-check).
     pool = ThreadPoolExecutor(max_workers=len(DNS_CACHE_CLEAR_TARGETS))
     try:
         future_map = {pool.submit(_query_single_target, target): target
                       for target in DNS_CACHE_CLEAR_TARGETS}
-        _done, _not_done = wait(future_map, timeout=10)
+        _done, _not_done = wait(future_map, timeout=4)
         results = {}
         for future in _done:
             results[id(future_map[future])] = future.result()
@@ -6048,7 +6054,25 @@ def _get_or_restore_ssl_session(session_id: str) -> Optional[dict]:
             "progress_logs": record.get('progress_logs', []),
             "progress_text": record.get('progress_text', 'Đã khôi phục phiên'),
             "current_run_id": record.get('current_run_id') or _gen_run_id('restore'),
+            # 13/12/2026: mang theo kết quả lần check trước để status
+            # endpoint trả lại cho poller sau khi server restart.
+            "last_check_results": record.get('last_check_results') or [],
+            "dns_cache_clear": record.get('dns_cache_clear') or [],
         }
+
+        # 13/12/2026: sau restart không còn worker nào chạy, nên session
+        # đang 'processing'/'finalizing' trong store thực chất đã dừng —
+        # trả về 'pending' để user bấm Pre-check lại được. Trước đây
+        # restore giữ nguyên 'processing': poller cứ poll mãi mà không
+        # có worker nào cập nhật, còn nút Verify thì bị guard chặn nên
+        # kẹt cứng (reload cũng không thoát được). Chỉ đổi trong bộ nhớ;
+        # store sẽ được đồng bộ lại ở lần check/log tiếp theo.
+        _restored_status = restored_session.get('status')
+        if _restored_status in ('processing', 'finalizing'):
+            restored_session['status'] = 'pending'
+            restored_session['progress_text'] = ('Phiên được khôi phục sau khi server khởi động lại — '
+                'trạng thái xử lý đã reset về chờ xác thực, bấm Pre-check để tiếp tục.')
+            logger.info(f"SSL session {session_id} khôi phục từ trạng thái {_restored_status} về pending (không còn worker chạy).")
 
         with _ssl_sessions_lock:
             _ssl_sessions[session_id] = restored_session
@@ -6075,27 +6099,39 @@ def _set_session_status(session_id: str, status: str, extra: Optional[dict] = No
 
 
 def _cleanup_expired_ssl_sessions() -> None:
+    # 13/12/2026: 1 session có thể đăng ký dưới 3 key (session_id,
+    # record session_id, record id) nên đếm/xóa phải theo session
+    # (identity), không theo key — trước đây hard cap đếm trùng 1
+    # session thành 3 và có thể xóa lệch key.
     now = time.time()
     with _ssl_sessions_lock:
         if not _ssl_sessions:
             return
 
-        to_delete = []
-        for sid, sess in _ssl_sessions.items():
+        by_obj = {}
+        for key, sess in list(_ssl_sessions.items()):
+            by_obj.setdefault(id(sess), [sess, []])[1].append(key)
+
+        def _drop(entry):
+            sess, keys = entry
+            for k in keys:
+                _ssl_sessions.pop(k, None)
+            by_obj.pop(id(sess), None)
+
+        for entry in list(by_obj.values()):
+            sess = entry[0]
             created_at = float(sess.get('created_at', now))
             status = sess.get('status', 'pending')
-            if now - created_at > SSL_SESSION_TTL_SECONDS and status != 'finalizing':
-                to_delete.append(sid)
-
-        for sid in to_delete:
-            _ssl_sessions.pop(sid, None)
+            if (now - created_at > SSL_SESSION_TTL_SECONDS
+                    and status != 'finalizing'
+                    and not sess.get('worker_running')):
+                _drop(entry)
 
         # Hard cap to avoid memory growth on high traffic.
-        if len(_ssl_sessions) > SSL_SESSION_MAX_COUNT:
-            ordered = sorted(_ssl_sessions.items(), key=lambda kv: float(kv[1].get('created_at', now)))
-            overflow = len(_ssl_sessions) - SSL_SESSION_MAX_COUNT
-            for sid, _ in ordered[:overflow]:
-                _ssl_sessions.pop(sid, None)
+        if len(by_obj) > SSL_SESSION_MAX_COUNT:
+            ordered = sorted(by_obj.values(), key=lambda e: float(e[0].get('created_at', now)))
+            for entry in ordered[:len(by_obj) - SSL_SESSION_MAX_COUNT]:
+                _drop(entry)
 
 
 def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> tuple:
@@ -6105,8 +6141,10 @@ def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> t
     'chưa có bản ghi'). NoAnswer/NXDOMAIN = chưa có bản ghi (lookup_error=False)."""
     values: List[str] = []
     resolver_ips = resolvers or ['8.8.8.8', '1.1.1.1']
-    saw_no_answer = False
-    for resolver_ip in resolver_ips:
+    # 13/12/2026: hỏi song song thay vì tuần tự — trước đây 8.8.8.8 timeout
+    # 1.5s/2.0s rồi mới tới 1.1.1.1, cộng dồn tới ~4s + DoH 3s. Hỏi song
+    # song thì tệ nhất cũng chỉ ~2s rồi mới fallback DoH (timeout 2s).
+    def _query_one(resolver_ip: str):
         try:
             resolver = dns.resolver.Resolver(configure=False)
             resolver.cache = None
@@ -6114,34 +6152,48 @@ def _query_txt_values(dns_name: str, resolvers: Optional[List[str]] = None) -> t
             resolver.timeout = 1.5
             resolver.lifetime = 2.0
             answers = resolver.resolve(dns_name, 'TXT')
+            found = []
             for rdata in answers:
                 for s in rdata.strings:
-                    values.append(s.decode() if isinstance(s, bytes) else str(s))
+                    found.append(s.decode() if isinstance(s, bytes) else str(s))
+            return ('values', found)
         except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-            saw_no_answer = True
-            continue
+            return ('no_answer', [])
         except Exception:
-            continue
-        if values:
-            break
+            return ('error', [])
+
+    saw_no_answer = False
+    with ThreadPoolExecutor(max_workers=max(1, len(resolver_ips))) as pool:
+        futs = {pool.submit(_query_one, ip): ip for ip in resolver_ips}
+        _done, _not_done = wait(futs, timeout=2.5)
+        for fut in _done:
+            kind, found = fut.result()
+            if kind == 'values':
+                values.extend(found)
+            elif kind == 'no_answer':
+                saw_no_answer = True
     if values:
         return list(dict.fromkeys(values)), False
     if saw_no_answer:
         return [], False
-    # Fallback DoH
-    try:
-        resp = _DOH_HTTP.get("https://dns.google/resolve",
-                             params={"name": _host_to_ascii(dns_name), "type": "TXT"}, timeout=3)
-        if resp.status_code == 200:
-            data = resp.json()
-            if data.get('Status') in (0, 3):
-                for ans in data.get('Answer', []) or []:
-                    raw = str(ans.get('data', '')).strip().strip('"')
-                    if raw:
-                        values.append(raw)
-                return list(dict.fromkeys(values)), False
-    except Exception:
-        pass
+    # Fallback DoH: thử Google rồi Cloudflare (mỗi bên 2s). Chỉ khi cả
+    # hai đều lỗi mới báo lookup_error — tránh kết luận sai "không tra
+    # cứu được" chỉ vì 1 resolver DoH chậm/timeout (gặp trên VM khi
+    # connection còn lạnh qua egress proxy).
+    for doh_url in ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"):
+        try:
+            resp = _DOH_HTTP.get(doh_url,
+                                 params={"name": _host_to_ascii(dns_name), "type": "TXT"}, timeout=2)
+            if resp.status_code == 200:
+                data = resp.json()
+                if data.get('Status') in (0, 3):
+                    for ans in data.get('Answer', []) or []:
+                        raw = str(ans.get('data', '')).strip().strip('"')
+                        if raw:
+                            values.append(raw)
+                    return list(dict.fromkeys(values)), False
+        except Exception:
+            continue
     return [], True
 
 
@@ -6379,6 +6431,11 @@ def _sync_session_to_store(session_id: str, force: bool = False) -> None:
             "last_error": sess.get("last_error"),
             "progress_logs": sess.get("progress_logs", []),
             "progress_text": sess.get("progress_text"),
+            # 13/12/2026: đồng bộ cả kết quả check lần trước để sau
+            # restart/reload poller vẫn vẽ lại được (trước đây chỉ có
+            # _patch trực tiếp trong check-challenge ghi 2 trường này).
+            "last_check_results": sess.get("last_check_results", []),
+            "dns_cache_clear": sess.get("dns_cache_clear", []),
         }
     _patch_issued_ssl_record_by_session(session_id, updates)
 
@@ -6396,7 +6453,15 @@ def _append_session_log(session_id: str, message: str, level: str = "info", forc
         active_run_id = run_id or sess.get("current_run_id") or "default"
         log_item["run_id"] = active_run_id
         logs = list(sess.get("progress_logs", []))
-        logs.append(log_item)
+        # 13/12/2026: gộp dòng log giống hệt nhau liên tiếp (vd mỗi vòng
+        # pre-check đều ghi 'Đang pre-check...' rồi 'Pre-check chưa đạt')
+        # thành 1 dòng — cập nhật lại thời gian thay vì để panel đầy
+        # những dòng lặp lại. Chỉ gộp khi liên tiếp nhau; các vòng khác
+        # nhau xen kẽ dòng khác vẫn giữ nguyên lịch sử.
+        if logs and logs[-1].get("message") == message and logs[-1].get("level") == level:
+            logs[-1] = dict(logs[-1], time=log_item["time"], run_id=active_run_id)
+        else:
+            logs.append(log_item)
         sess["progress_logs"] = logs[-80:]
         sess["progress_text"] = message
         _ssl_sessions[session_id] = sess
@@ -6481,7 +6546,13 @@ def _find_existing_ssl_session(identifiers, provider: str, challenge_type: str):
     wanted = set(identifiers)
     now = time.time()
     with _ssl_sessions_lock:
+        # 13/12/2026: 1 session có 3 key alias — chỉ xét mỗi session
+        # 1 lần, tránh đếm/trùng lặp.
+        seen = set()
         for sess in list(_ssl_sessions.values()):
+            if id(sess) in seen:
+                continue
+            seen.add(id(sess))
             if sess.get('status') not in ('pending', 'processing', 'valid', 'finalizing'):
                 continue
             if sess.get('provider') != provider or sess.get('challenge_type') != challenge_type:
@@ -6740,16 +6811,31 @@ def api_ssl_free_check_challenge():
         if sess.get('status') in ('processing', 'finalizing'):
             now_ts = time.time()
             last_ts = float(sess.get('last_check_start_ts', 0) or 0)
-            # Tự động mở khóa nếu kẹt processing quá 75 giây
-            if last_ts > 0 and (now_ts - last_ts > 75):
-                logger.warning(f"Session {session_id} kẹt processing quá 75s, tự động mở khóa về pending.")
+            # 13/12/2026: tự động mở khóa chỉ khi kẹt quá 100s VÀ worker
+            # background không còn chạy. Trước đây mở ở 75s trong khi
+            # worker poll authorization tới 90s -> check sau tự mở khóa
+            # rồi chạy đè lên worker đang chạy (race). Khi worker còn
+            # chạy thì luôn trả busy để client chờ, không mở khóa.
+            worker_running = bool(sess.get('worker_running'))
+            # last_ts <= 0: session được khôi phục sau khi server restart
+            # nên không còn mốc bắt đầu -> coi như kẹt, mở khóa luôn
+            # (worker không chạy thì không có gì đang xử lý thật).
+            if (not worker_running) and (last_ts <= 0 or (now_ts - last_ts > 100)):
+                logger.warning(f"Session {session_id} kẹt processing quá 100s, tự động mở khóa về pending.")
                 _set_session_status(session_id, 'pending')
                 sess['status'] = 'pending'
             else:
+                # 13/12/2026: trả cờ busy riêng (không phải 200 + results
+                # rỗng) để client phân biệt "đang bận" với "check xong
+                # nhưng 0 kết quả", và kèm kết quả lần check trước để UI
+                # không bị xóa trắng trong lúc chờ.
                 return jsonify({
                     "status": sess.get('status'),
+                    "busy": True,
                     "message": "Session đang xử lý ở background. Vui lòng chờ vài giây...",
                     "results": [],
+                    "last_check_results": sess.get('last_check_results') or [],
+                    "dns_cache_clear": sess.get('dns_cache_clear') or [],
                     "domains": sess.get('domains', []),
                     "progress_logs": sess.get('progress_logs', []),
                     "current_run_id": sess.get('current_run_id'),
@@ -6778,9 +6864,19 @@ def api_ssl_free_check_challenge():
         if challenge_type == 'dns-01':
             dns_names = sorted(set(ch.get('dns_name') for ch in challenges if ch.get('dns_name')))
 
+            # 13/12/2026: tra TXT (quyết định verdict) và tra lại DNS công
+            # cộng (chỉ tham khảo, KHÔNG ảnh hưởng verdict) chạy SONG SONG.
+            # Trước đây cache-clear chạy TRƯỚC rồi mới tra TXT nên một
+            # lượt check tốn tới ~17s; giờ tổng ~ bằng nhánh chậm nhất.
             def _check_single_challenge(dname: str):
-                targets = _request_public_dns_cache_clear(dname)
-                txt_vals, txt_lookup_error = _query_txt_values(dname)
+                with ThreadPoolExecutor(max_workers=2) as inner:
+                    fut_txt = inner.submit(_query_txt_values, dname)
+                    fut_cc = inner.submit(_request_public_dns_cache_clear, dname)
+                    txt_vals, txt_lookup_error = fut_txt.result()
+                    try:
+                        targets = fut_cc.result(timeout=5)
+                    except Exception:
+                        targets = []
                 return dname, targets, txt_vals, txt_lookup_error
 
             with ThreadPoolExecutor(max_workers=max(1, len(dns_names))) as pool:
@@ -6818,7 +6914,18 @@ def api_ssl_free_check_challenge():
                 file_url = f"http://{ch_domain}{ch['file_path']}"
                 expected_content = ch['key_auth']
                 try:
-                    resp = requests.get(file_url, timeout=8, allow_redirects=True)
+                    # 13/12/2026: thử lại 1 lần khi lỗi mạng thoáng qua
+                    # (timeout/mất kết nối) — 1 lần chập chờn không được
+                    # làm hỏng cả lượt check.
+                    resp = None
+                    for _attempt in range(2):
+                        try:
+                            resp = requests.get(file_url, timeout=8, allow_redirects=True)
+                            break
+                        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+                            if _attempt == 1:
+                                raise
+                            continue
                     if resp.status_code == 404:
                         detail = f"File xác thực không tồn tại (HTTP 404): {file_url}"
                     elif resp.status_code >= 400:
@@ -6854,6 +6961,9 @@ def api_ssl_free_check_challenge():
                 "last_check_results": results,
                 "dns_cache_clear": dns_cache_clear_results,
             })
+            # 13/12/2026: ép đồng bộ store ngay (kèm progress_logs) để
+            # restart/reload sau đó vẫn còn đủ dữ liệu cho poller.
+            _sync_session_to_store(session_id, force=True)
             return jsonify({
                 "results": results,
                 "all_ok": False,
@@ -6887,6 +6997,8 @@ def api_ssl_free_check_challenge():
                         "last_check_results": results,
                         "dns_cache_clear": dns_cache_clear_results,
                     })
+                    # 13/12/2026: ép đồng bộ store ngay (xem nhánh trên).
+                    _sync_session_to_store(session_id, force=True)
                     return jsonify({
                         "error": user_msg,
                         "acme_error": acme_error,
@@ -6906,12 +7018,32 @@ def api_ssl_free_check_challenge():
             "last_check_results": results,
             "dns_cache_clear": dns_cache_clear_results,
         })
+        # 13/12/2026: ép đồng bộ store ngay (xem nhánh trên).
+        _sync_session_to_store(session_id, force=True)
 
-        with _ssl_sessions_lock:
-            if session_id in _ssl_sessions:
-                if not _ssl_sessions[session_id].get('worker_running'):
-                    _ssl_sessions[session_id]['worker_running'] = True
-                    _acme_worker_pool.submit(_run_acme_background_flow, session_id)
+        try:
+            with _ssl_sessions_lock:
+                if session_id in _ssl_sessions:
+                    if not _ssl_sessions[session_id].get('worker_running'):
+                        _ssl_sessions[session_id]['worker_running'] = True
+                        _acme_worker_pool.submit(_run_acme_background_flow, session_id)
+        except Exception as submit_err:
+            # 13/12/2026: pool submit lỗi (vd pool đầy/shutdown) thì trả
+            # session về pending thay vì để kẹt ở 'processing' không có
+            # worker nào chạy — trước đây user bấm Verify lại cũng bị
+            # guard processing chặn nên kẹt cứng.
+            logger.error(f"[ACME] không khởi động được worker cho session {session_id}: {submit_err}", exc_info=True)
+            with _ssl_sessions_lock:
+                if session_id in _ssl_sessions:
+                    _ssl_sessions[session_id]['worker_running'] = False
+            _set_session_status(session_id, 'pending', {"last_error": {"type": "acme:error:server", "detail": str(submit_err)}})
+            _patch_issued_ssl_record_by_session(session_id, {"status": "pending"})
+            return jsonify({
+                "error": "Không khởi động được tiến trình xác thực nền, vui lòng bấm Pre-check lại.",
+                "results": results,
+                "all_ok": True,
+                "status": "pending",
+            }), 500
 
         return jsonify({
             "results": results,
@@ -7072,10 +7204,26 @@ def api_ssl_free_delete_item(item_id):
     try:
         with _issued_ssl_store_lock:
             items = _load_issued_ssl_store()
-            new_items = [x for x in items if x.get('id') != item_id]
-            if len(new_items) == len(items):
+            deleted = next((x for x in items if x.get('id') == item_id), None)
+            if deleted is None:
                 return jsonify({"error": "Stored SSL item not found"}), 404
+            new_items = [x for x in items if x.get('id') != item_id]
             _save_issued_ssl_store(new_items, _allow_empty=True)
+        # 13/12/2026: xóa luôn session trong bộ nhớ (mọi key alias) để
+        # session đã xóa thật sự biến mất — trước đây chỉ xóa bản ghi
+        # store, session trong bộ nhớ còn sống nên start lại domain đó
+        # sẽ reuse session đã xóa (idempotency) và restore sau restart
+        # mới thấy nó mất. (Ngoại lệ hiếm: worker đang chạy cho session
+        # này vẫn giữ tham chiếu riêng và có thể tạo lại bản ghi khi
+        # cấp cert xong — chấp nhận được vì cert đã cấp thành công.)
+        _deleted_sid = deleted.get('session_id')
+        with _ssl_sessions_lock:
+            target = next((s for s in _ssl_sessions.values()
+                           if s.get('storage_id') == item_id
+                           or (_deleted_sid and s.get('session_id') == _deleted_sid)), None)
+            if target is not None:
+                for _k in [k for k, v in _ssl_sessions.items() if v is target]:
+                    _ssl_sessions.pop(_k, None)
         return jsonify({"message": "Deleted successfully"}), 200
     except Exception as e:
         logger.error(f"[ACME] delete-item error: {e}", exc_info=True)
@@ -7206,6 +7354,11 @@ def api_ssl_free_session_status(session_id):
             "progress_text": sess.get('progress_text'),
             "last_error": sess.get('last_error'),
             "current_run_id": sess.get('current_run_id'),
+            # 13/12/2026: poller cần kết quả lần check trước để vẽ lại
+            # sau mỗi lần poll — trước đây status không trả 2 trường này
+            # nên kết quả pre-check bị poller xóa sau ~2s.
+            "last_check_results": sess.get('last_check_results') or [],
+            "dns_cache_clear": sess.get('dns_cache_clear') or [],
             "result": sess.get('result') if sess.get('status') == 'issued' else None,
         }
         return jsonify(payload), 200

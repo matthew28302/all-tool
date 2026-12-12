@@ -139,6 +139,10 @@
 </div>
 <div class="freessl-log-box" id="freesslLogBox" style="display:none;"></div>
 <div class="mt-12" id="freesslCheckResults"></div>
+<!-- 13/12/2026: ô riêng cho tiến trình Authorization — trước đây
+     freeSslRenderDomainProgress ghi đè lên #freesslCheckResults nên kết
+     quả pre-check bị xóa sau ~2s. Hai ô không được dùng chung nữa. -->
+<div class="mt-12" id="freesslAuthzProgress"></div>
 </div>
 <!-- Step 4: Finalize -->
 <div class="freessl-card" id="freesslFinalizeCard" style="display:none;">

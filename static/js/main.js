@@ -122,10 +122,32 @@
         // trang): 401 thì trả về luôn, KHÔNG hỏi token — prompt chỉ hiện khi
         // người dùng bấm nút/kiểm tra.
         async function apiFetch(url, options = {}, allowPrompt = true) {
+            // 13/12/2026: ssl-free check từng treo hàng chục giây mà không
+            // báo gì (đặc biệt khi DNS chậm) khiến UI trông như đơ. Mỗi
+            // request ssl-free có AbortController riêng — quá hạn thì fetch
+            // throw AbortError để caller báo timeout rõ ràng thay vì treo.
+            // Prompt nhập token (tương tác với user) không tính vào thời
+            // gian này vì mỗi lượt fetch tạo controller mới. Ngoại lệ:
+            // /finalize poll ACME tới 90s trên server nên cho 120s — để
+            // 30s như các call khác thì finalize hay bị ngắt giữa chừng
+            // dù server vẫn đang cấp cert.
+            const isSslFree = typeof url === 'string' && url.indexOf('/api/ssl-free/') !== -1;
+            const sslFreeTimeoutMs = (isSslFree && typeof url === 'string' && url.indexOf('/finalize') !== -1) ? 120000 : 30000;
             const doFetch = (token) => {
                 const headers = new Headers(options.headers || {});
                 if (token) headers.set('X-API-Token', token);
-                return fetch(url, { ...options, headers });
+                const fetchOptions = { ...options, headers };
+                let timeoutId = null;
+                if (isSslFree && !fetchOptions.signal) {
+                    const controller = new AbortController();
+                    fetchOptions.signal = controller.signal;
+                    timeoutId = setTimeout(() => controller.abort(), sslFreeTimeoutMs);
+                }
+                const p = fetch(url, fetchOptions);
+                if (timeoutId !== null) {
+                    p.then(() => clearTimeout(timeoutId), () => clearTimeout(timeoutId));
+                }
+                return p;
             };
             let resp = await doFetch(__getApiToken());
             if (resp.status !== 401 || !allowPrompt || Date.now() < __apiTokenNoPromptUntil) return resp;
@@ -3290,13 +3312,26 @@
                 }
                 resp = await apiFetch(url, options, allowPrompt && !silent);
             } catch (networkErr) {
-                const errMsg = 'Không kết nối được tới server. Hãy đảm bảo server đang chạy. (' + networkErr.message + ')';
+                // 13/12/2026: AbortController (xem apiFetch: 30s, riêng
+                // finalize 120s) -> báo timeout rõ ràng thay vì "không
+                // kết nối được".
+                const errMsg = (networkErr && networkErr.name === 'AbortError')
+                    ? 'Yêu cầu quá thời gian chờ chưa phản hồi (timeout). Server có thể đang bận — thử lại sau.'
+                    : 'Không kết nối được tới server. Hãy đảm bảo server đang chạy. (' + networkErr.message + ')';
                 if (typeof freeSslAppendTerminal === 'function') {
                     freeSslAppendTerminal(`[ERR] ${method} ${url} -> Network Failure: ${networkErr.message}`, 'error');
                 }
-                return { ok: false, data: null, status: 0, errorText: errMsg };
+                return { ok: false, data: null, status: 0, errorText: errMsg, retryAfter: 0 };
             }
             const status = resp.status || 0;
+            // 13/12/2026: server trả 429 kèm header Retry-After (60s) khi
+            // vượt bucket sensitive 10/phút — lấy về để UI báo rõ và tự
+            // chặn thao tác trong lúc bị giới hạn thay vì dội thêm.
+            const retryAfterHeader = (resp.headers && resp.headers.get) ? resp.headers.get('Retry-After') : null;
+            const retryAfter = status === 429 ? (parseInt(retryAfterHeader || '60', 10) || 60) : 0;
+            if (status === 429 && !silent) {
+                freeSslRateLimitedUntil = Date.now() + retryAfter * 1000;
+            }
             const text = await resp.text();
             if (!text || !text.trim().startsWith('{')) {
                 const hint = !resp.ok
@@ -3319,7 +3354,7 @@
                 if (typeof freeSslAppendTerminal === 'function') {
                     freeSslAppendTerminal(`[ERR] ${method} ${url} -> HTTP ${status}: ${errText}`, 'error');
                 }
-                return { ok: false, data, status, errorText: errText };
+                return { ok: false, data, status, errorText: errText, retryAfter };
             }
             if (!silent && typeof window.freeSslAppendTerminal === 'function') {
                 window.freeSslAppendTerminal(`[RES] ${method} ${url} -> HTTP ${status} OK`, 'req');
@@ -3336,12 +3371,40 @@
         let freeSslStatus = 'pending';
         let freeSslRenderedStatus = 'pending';
         let freeSslStatusMonitorTimer = null;
-        let freeSslLogCursor = 0;
+        // 13/12/2026: các dòng log server đã vẽ vào terminal (theo khóa
+        // time|run_id|level|message) — thay con trỏ index cũ vì server
+        // cắt log còn 80 dòng (sliding window) làm index lệch, dòng mới
+        // sau đó không hiện hoặc hiện trùng.
+        let freeSslRenderedLogKeys = new Set();
         let freeSslCurrentRunId = null;
         let freeSslCurrentOrderId = null;
         let freeSslSidebarLastFocus = null;
+        // 13/12/2026: cờ chống bấm đúp pre-check + generation chống restore
+        // muộn ghi đè session mới (xem freeSslRestoreActiveFromStorage).
+        let freeSslCheckInFlight = false;
+        let freeSslFinalizeInFlight = false;
+        let freeSslSessionGeneration = 0;
+        let freeSslLastCheckResultsHtml = '';
+        // 13/12/2026: giới hạn tốc độ (bucket sensitive 10/phút) — mốc
+        // hết hạn do server trả 429; các thao tác check/finalize/start
+        // tự chặn lại trong lúc này thay vì gửi request rồi lại 429.
+        let freeSslRateLimitedUntil = 0;
+        // 13/12/2026: poller lùi lại khi status trả 429 (bucket riêng
+        // 60/phút) để không dội request trong lúc bị giới hạn.
+        let freeSslPollBackoffUntil = 0;
+        // 13/12/2026: phát hiện session kẹt ở processing/valid — mốc
+        // lần cuối trạng thái/tiến trình thay đổi; quá 120s không đổi
+        // thì coi là kẹt và mở đường cho user thử lại (worker poll
+        // authz tối đa 90s, finalize tối đa 90s nên 120s là an toàn).
+        let freeSslPollLastStatus = null;
+        let freeSslPollLastProgressLen = -1;
+        let freeSslPollStatusSince = 0;
 
         let freeSslDomainProgressHtml = '';
+        // 13/12/2026: tiến trình authorization vẽ vào container RIÊNG
+        // #freesslAuthzProgress — trước đây hàm này ghi đè
+        // #freesslCheckResults nên kết quả pre-check chỉ sống ~2s (tới
+        // lần poll tiếp theo) rồi bị thay bằng thẻ "Authorization: pending".
         function freeSslRenderDomainProgress(domains) {
             if (!Array.isArray(domains) || domains.length === 0) return;
             const html = domains.map(d => {
@@ -3352,20 +3415,60 @@
             // Polling 3s/lần: chỉ chạm DOM khi nội dung thật sự đổi
             if (html === freeSslDomainProgressHtml) return;
             freeSslDomainProgressHtml = html;
-            document.getElementById('freesslCheckResults').innerHTML = html;
+            const el = document.getElementById('freesslAuthzProgress');
+            if (el) el.innerHTML = html;
+        }
+
+        // 13/12/2026: vẽ kết quả pre-check + tóm tắt tra cứu DNS công cộng
+        // vào #freesslCheckResults. Dùng chung cho freeSslCheck, poller và
+        // khôi phục từ item đã lưu để 3 nơi hiển thị giống nhau. Chỉ chạm
+        // DOM khi HTML thật sự đổi (tránh nhấp nháy mỗi lần poll 2s).
+        function freeSslRenderCheckResults(results, dnsCacheClear) {
+            const rows = Array.isArray(results) ? results : [];
+            let html = '';
+            rows.forEach(r => {
+                html += `<div class="check-result-row ${r.ok ? 'ok' : 'fail'}">
+                    <div><strong>${escapeHtml(r.domain || '')}</strong><br><span class="small-line">${escapeHtml(r.detail || '')}</span></div>
+                </div>`;
+            });
+            const groups = Array.isArray(dnsCacheClear) ? dnsCacheClear : [];
+            const flat = [];
+            groups.forEach(group => {
+                const targets = Array.isArray(group.targets) ? group.targets : (group.provider ? [group] : []);
+                targets.forEach(t => flat.push(t));
+            });
+            if (flat.length > 0) {
+                const items = flat.map(t => {
+                    const label = t.label || t.provider || t.resolver || 'DNS';
+                    const mark = t.ok ? '✓' : '✗';
+                    const cls = t.ok ? 'ok' : 'fail';
+                    return `<span class="check-result-row ${cls}" style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;font-size:.8rem;">${mark} ${escapeHtml(String(label))}</span>`;
+                }).join('');
+                html += `<div class="small-line" style="margin-top:6px;">Tra cứu DNS công cộng: ${items}</div>`;
+            }
+            if (html === freeSslLastCheckResultsHtml) return;
+            freeSslLastCheckResultsHtml = html;
+            const el = document.getElementById('freesslCheckResults');
+            if (el) el.innerHTML = html;
+            return html;
         }
 
         function freeSslApplyProgressLogs(logs, runId = null) {
             if (!Array.isArray(logs)) return;
-            if (logs.length < freeSslLogCursor) freeSslLogCursor = 0;
-            for (let i = freeSslLogCursor; i < logs.length; i++) {
-                const entry = logs[i] || {};
-                const lv = (entry.level || 'info').toLowerCase();
+            // 13/12/2026: vẽ theo khóa từng dòng thay vì con trỏ index —
+            // server cắt log còn 80 dòng (sliding window) nên index cũ
+            // lệch: dòng mới sau mốc 80 không hiện, còn restore lại
+            // session thì vẽ trùng. Dòng nào đã vẽ thì bỏ qua.
+            for (const entry of logs) {
+                const e = entry || {};
+                const key = [(e.time || ''), (e.run_id || runId || ''), (e.level || ''), (e.message || '')].join('|');
+                if (freeSslRenderedLogKeys.has(key)) continue;
+                freeSslRenderedLogKeys.add(key);
+                const lv = (e.level || 'info').toLowerCase();
                 const type = lv === 'error' ? 'error' : (lv === 'success' ? 'success' : (lv === 'loading' ? 'loading' : 'info'));
-                const timeStr = entry.time ? (entry.time.split(' ')[1] || entry.time) : null;
-                freeSslAppendTerminal(entry.message || '', type, timeStr);
+                const timeStr = e.time ? (e.time.split(' ')[1] || e.time) : null;
+                freeSslAppendTerminal(e.message || '', type, timeStr);
             }
-            freeSslLogCursor = logs.length;
         }
 
         function freeSslStopStatusMonitor() {
@@ -3373,6 +3476,12 @@
                 clearInterval(freeSslStatusMonitorTimer);
                 freeSslStatusMonitorTimer = null;
             }
+            // 13/12/2026: reset bộ theo dõi kẹt — monitor mới bắt đầu
+            // đo từ đầu (tránh lần poll đầu tiên của monitor mới bị coi
+            // là kẹt vì mốc cũ).
+            freeSslPollLastStatus = null;
+            freeSslPollLastProgressLen = -1;
+            freeSslPollStatusSince = 0;
         }
 
         function freeSslStartStatusMonitor() {
@@ -3380,23 +3489,47 @@
             freeSslStopStatusMonitor();
 
             const doPoll = async () => {
+                // 13/12/2026: đang lùi vì 429 thì bỏ qua lượt này, không
+                // dội thêm request trong lúc bị giới hạn.
+                if (freeSslPollBackoffUntil && Date.now() < freeSslPollBackoffUntil) return;
                 let ok = false;
                 let data = null;
                 let isSessionLost = false;
+                let itemRespStatus = 0;
                 if (freeSslSessionId) {
                     const sessionResp = await freeSslFetch('/api/ssl-free/session/' + encodeURIComponent(freeSslSessionId) + '/status', null, 'GET', true);
                     ok = sessionResp.ok;
                     data = sessionResp.data;
                     if (sessionResp.status === 404) isSessionLost = true;
+                    if (sessionResp.status === 429) {
+                        freeSslPollBackoffUntil = Date.now() + ((sessionResp.retryAfter || 60) * 1000);
+                        freeSslLog('Poll trạng thái bị giới hạn (429) — tạm dừng 60 giây rồi tự tiếp tục.', 'info');
+                        return;
+                    }
                 }
 
                 if (!ok && freeSslStorageId) {
                     const itemResp = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(freeSslStorageId), null, 'GET', true);
+                    itemRespStatus = itemResp.status || 0;
                     ok = itemResp.ok;
                     data = itemResp.data;
+                    if (itemResp.status === 429) {
+                        freeSslPollBackoffUntil = Date.now() + ((itemResp.retryAfter || 60) * 1000);
+                        freeSslLog('Poll trạng thái bị giới hạn (429) — tạm dừng 60 giây rồi tự tiếp tục.', 'info');
+                        return;
+                    }
                 }
 
-                if (!ok || !data) return;
+                if (!ok || !data) {
+                    // 13/12/2026: status 404 + item cũng 404 (hoặc không
+                    // còn storage id) = session đã mất hẳn — dừng poll và
+                    // báo hết hạn thay vì poll mãi trong im lặng. Lỗi mạng
+                    // thoáng qua (status 0) thì cứ poll tiếp.
+                    if (isSessionLost && (!freeSslStorageId || itemRespStatus === 404)) {
+                        freeSslHandleExpiredSession();
+                    }
+                    return;
+                }
 
                 if (isSessionLost && (data.status === 'processing' || data.status === 'finalizing')) {
                     freeSslStopStatusMonitor();
@@ -3408,9 +3541,62 @@
                 freeSslSetActionState(data.status || 'pending');
                 freeSslApplyProgressLogs(data.progress_logs || [], data.current_run_id || freeSslCurrentRunId);
                 freeSslRenderDomainProgress(data.domains || []);
+                // 13/12/2026: chỉ vẽ lại kết quả khi payload có dữ liệu
+                // thật — payload rỗng (vd store chưa kịp đồng bộ sau
+                // restart) không được xóa kết quả đang hiển thị. Bỏ qua
+                // khi đang có 1 lượt check chạy — lượt đó sẽ tự vẽ khi
+                // xong, tránh đè kết quả mới bằng dữ liệu cũ.
+                if (!freeSslCheckInFlight) {
+                    const _lcr = Array.isArray(data.last_check_results) ? data.last_check_results : [];
+                    const _dcc = Array.isArray(data.dns_cache_clear) ? data.dns_cache_clear : [];
+                    if (_lcr.length > 0 || _dcc.length > 0) {
+                        freeSslRenderCheckResults(_lcr, _dcc);
+                    }
+                }
 
                 if (data.storage_id && !freeSslStorageId) {
                     freeSslRememberActiveStorageId(data.storage_id);
+                }
+
+                // 13/12/2026: theo dõi trạng thái có đổi không — quá 120s
+                // không đổi ở processing/valid thì coi là kẹt (worker poll
+                // authz tối đa 90s, finalize tối đa 90s nên 120s an toàn).
+                const _progLen = (data.progress_logs || []).length;
+                const _changed = (data.status !== freeSslPollLastStatus) || (_progLen !== freeSslPollLastProgressLen);
+                if (_changed) {
+                    freeSslPollLastStatus = data.status;
+                    freeSslPollLastProgressLen = _progLen;
+                    freeSslPollStatusSince = Date.now();
+                    if (data.status === 'valid') {
+                        // Authorization đã valid — worker đang tự finalize:
+                        // trước đây poller không có nhánh này nên user kẹt
+                        // ở bước 3 tới 90s vì thẻ Finalize (bước 4) bị ẩn.
+                        // Hiện thẻ + bước 4 và khóa nút Finalize tay trong
+                        // lúc worker đang làm.
+                        document.getElementById('freesslFinalizeCard').style.display = 'block';
+                        freeSslSetStep(4);
+                        freeSslShowMessage('Authorization đã valid — hệ thống đang tự động finalize chứng chỉ, vui lòng chờ...', 'info');
+                        const _finBtn = document.getElementById('freesslFinalizeBtn');
+                        if (_finBtn) _finBtn.disabled = true;
+                    }
+                } else if ((data.status === 'processing' || data.status === 'valid') && freeSslPollStatusSince && (Date.now() - freeSslPollStatusSince > 120000)) {
+                    // Kẹt: worker không còn cập nhật gì nữa (vd server
+                    // restart giữa chừng) — dừng poll và mở đường cho
+                    // user thử lại thay vì kẹt vô hạn.
+                    freeSslStopStatusMonitor();
+                    if (data.status === 'valid') {
+                        freeSslSetActionState('valid');
+                        document.getElementById('freesslFinalizeCard').style.display = 'block';
+                        freeSslSetStep(4);
+                        freeSslShowMessage('Tự động finalize có vẻ đã dừng (quá 120 giây không cập nhật). Bấm Finalize để lấy chứng chỉ.', 'error');
+                        freeSslLog('Tự động finalize đã dừng — chuyển sang finalize tay.', 'error');
+                    } else {
+                        freeSslSetActionState('pending');
+                        freeSslSetStep(3);
+                        freeSslShowMessage('Tiến trình xác thực có vẻ đã dừng (quá 120 giây không cập nhật). Bấm Kiểm tra xác thực (Pre-check) để thử lại.', 'error');
+                        freeSslLog('Tiến trình xác thực đã dừng — bấm Pre-check để thử lại.', 'error');
+                    }
+                    return;
                 }
 
                 if (data.status === 'issued') {
@@ -3450,6 +3636,12 @@
             setTimeout(doPoll, 400);
             freeSslStatusMonitorTimer = setInterval(doPoll, 2000);
         }
+
+        // 13/12/2026: gộp dòng log lặp liên tiếp (vd poller vẽ lại cùng 1
+        // message mỗi vòng) thành 1 dòng + bộ đếm ×N thay vì tràn terminal.
+        let freeSslLastTermKey = null;
+        let freeSslLastTermCount = 0;
+        let freeSslLastTermCountSpan = null;
 
         window.freeSslAppendTerminal = function(message, type = 'info', timeStr = null) {
             const termBody = document.getElementById('freesslTerminalBody');
@@ -3499,11 +3691,31 @@
             msgSpan.style.cssText = 'color: #f1f5f9; flex-grow: 1;';
             msgSpan.textContent = (message || '').replace(/^(\[(REQ|RES|ERR|INFO|SUCCESS|WARN|WAIT)\]\s*)+/gi, '');
 
+            // 13/12/2026: dòng lặp liên tiếp (cùng tag + cùng nội dung
+            // hiển thị) thì chỉ tăng bộ đếm ×N trên dòng cuối, không thêm
+            // dòng mới. Guard kiểm tra dòng cuối vẫn là terminal-line để
+            // không gộp nhầm sau khi terminal bị xóa sạch.
+            const termKey = tagText + '|' + msgSpan.textContent;
+            if (termKey === freeSslLastTermKey && freeSslLastTermCountSpan && termBody.lastElementChild && termBody.lastElementChild.classList.contains('terminal-line')) {
+                freeSslLastTermCount += 1;
+                freeSslLastTermCountSpan.textContent = '×' + freeSslLastTermCount;
+                termBody.scrollTop = termBody.scrollHeight;
+                return;
+            }
+
+            const countSpan = document.createElement('span');
+            countSpan.style.cssText = 'color: #94a3b8; flex-shrink: 0; font-size: 0.74rem; font-weight: 700; user-select: none;';
+            countSpan.textContent = '';
+
             line.appendChild(timeSpan);
             line.appendChild(tagSpan);
             line.appendChild(msgSpan);
+            line.appendChild(countSpan);
 
             termBody.appendChild(line);
+            freeSslLastTermKey = termKey;
+            freeSslLastTermCount = 1;
+            freeSslLastTermCountSpan = countSpan;
             while (termBody.children.length > 500) {
                 termBody.removeChild(termBody.firstChild);
             }
@@ -3561,7 +3773,7 @@
                 box.style.display = 'none';
                 box.innerHTML = '';
             }
-            freeSslLogCursor = 0;
+            freeSslRenderedLogKeys.clear();
             const termBody = document.getElementById('freesslTerminalBody');
             if (termBody && termBody.children.length > 200) {
                 freeSslClearTerminalLogs();
@@ -3573,6 +3785,12 @@
             const box = document.getElementById('freesslLogBox');
             if (!box) return;
             box.style.display = 'block';
+            // 13/12/2026: bỏ qua dòng trùng liên tiếp (cùng text + type)
+            // — log panel trước đây hiện cùng 1 dòng nhiều lần mỗi vòng.
+            const lastRow = box.lastElementChild;
+            if (lastRow && lastRow.textContent === message && lastRow.classList.contains(type)) {
+                return;
+            }
             const row = document.createElement('div');
             row.className = 'freessl-log-row ' + type;
             row.textContent = message;
@@ -3627,7 +3845,15 @@
         async function freeSslRestoreActiveFromStorage(retryOnce = true) {
             const storageId = localStorage.getItem('freessl_active_storage_id');
             if (!storageId) return;
+            // 13/12/2026: chống restore muộn ghi đè session mới — user đã
+            // mở item khác / tạo order mới trong lúc GET này bay thì bản
+            // ghi cũ (vd sa-corp.vn) không được đè lên nữa. Bằng chứng
+            // trong log live 13/12: restore sa-corp về SAU khi user đã mở
+            // item imfishball, khiến Pre-check gửi nhầm session id -> 404.
+            const genAtStart = freeSslSessionGeneration;
             const { ok, data, status } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(storageId), null, 'GET', false, false);
+            if (genAtStart !== freeSslSessionGeneration) return;
+            if (localStorage.getItem('freessl_active_storage_id') !== storageId) return;
             if (!ok || !data) {
                 // Chỉ quên order đang theo dõi khi server xác nhận đã xóa (404).
                 // Lỗi mạng/server restart thì GIỮ key để tự khôi phục sau.
@@ -3637,6 +3863,9 @@
                 }
                 if (retryOnce) {
                     setTimeout(() => {
+                        // 13/12/2026: hủy retry khi đã có order/session
+                        // mới — retry cũ cũng là một dạng restore muộn.
+                        if (genAtStart !== freeSslSessionGeneration) return;
                         if (localStorage.getItem('freessl_active_storage_id') === storageId) {
                             freeSslRestoreActiveFromStorage(false);
                         }
@@ -3762,6 +3991,10 @@
         }
 
         function freeSslApplyStoredItem(data) {
+            // 13/12/2026: mỗi lần áp 1 item = session đang hiển thị đã đổi
+            // -> tăng generation để restore muộn / retry cũ không đè lại
+            // session này bằng session cũ hơn (gốc của lỗi 404 sid sai).
+            freeSslSessionGeneration += 1;
             const incomingOrderId = data && data.id ? data.id : null;
             if (incomingOrderId !== freeSslCurrentOrderId) {
                 freeSslClearLog();
@@ -3814,21 +4047,22 @@
             }
 
             const checkResults = Array.isArray(data.last_check_results) ? data.last_check_results : [];
-            const checkResultsHtml = checkResults.length > 0 ? checkResults.map(r => `
-                    <div class="check-result-row ${r.ok ? 'ok' : 'fail'}">
-                        <div><strong>${escapeHtml(r.domain || '')}</strong><br><span class="small-line">${escapeHtml(r.detail || '')}</span></div>
-                    </div>
-                `).join('') : '';
-            document.getElementById('freesslCheckResults').innerHTML = checkResultsHtml;
-            freeSslDomainProgressHtml = checkResultsHtml;
+            // 13/12/2026: vẽ qua renderer chung (kèm tóm tắt DNS công cộng);
+            // không gán freeSslDomainProgressHtml từ kết quả nữa — 2 ô giờ
+            // tách riêng, cache dedup của ô progress chỉ theo dõi ô đó.
+            freeSslRenderCheckResults(checkResults, data.dns_cache_clear || []);
 
-            if (Array.isArray(data.domains) && data.domains.length > 0 && checkResults.length === 0) {
+            if (Array.isArray(data.domains) && data.domains.length > 0) {
                 freeSslRenderDomainProgress(data.domains);
             }
 
             const ready = data.status === 'ready' || data.status === 'valid';
             document.getElementById('freesslFinalizeCard').style.display = ready ? 'block' : 'none';
+            // 13/12/2026: session đang processing/finalizing đã có TXT
+            // challenge hiển thị (bước 3) — trước đây luôn về bước 2 nên
+            // chỉ báo bước sai với trạng thái thật.
             if (data.status === 'invalid') freeSslSetStep(3);
+            else if (data.status === 'processing' || data.status === 'finalizing') freeSslSetStep(3);
             else freeSslSetStep(ready ? 4 : 2);
         }
 
@@ -3906,8 +4140,23 @@
         }
 
         async function freeSslViewStoredItem(itemId) {
-            const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(itemId), null, 'GET');
-            if (!ok) { freeSslShowMessage(errorText, 'error'); return; }
+            const { ok, data, errorText, status } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(itemId), null, 'GET');
+            if (!ok) {
+                // 13/12/2026: item đã bị xóa/hết hạn (404) thì dọn luôn
+                // session đang hiển thị nếu trùng, báo rõ "hết hạn" thay
+                // vì chỉ hiện lỗi chung rồi để UI kẹt trên item đã mất.
+                if (status === 404) {
+                    await freeSslLoadStoredList(false);
+                    if (freeSslStorageId === itemId || freeSslCurrentOrderId === itemId) {
+                        freeSslHandleExpiredSession();
+                    } else {
+                        freeSslShowMessage('Mục này đã hết hạn hoặc đã bị xóa — tạo order mới để tiếp tục.', 'error');
+                    }
+                    return;
+                }
+                freeSslShowMessage(errorText, 'error');
+                return;
+            }
             freeSslApplyStoredItem(data);
             freeSslToggleStorage(false);
             freeSslRememberActiveStorageId(itemId);
@@ -3917,12 +4166,34 @@
 
         async function freeSslDeleteStoredItem(itemId) {
             if (!confirm('Xóa SSL đã lưu này?')) return;
-            const { ok, errorText } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(itemId), null, 'DELETE');
-            if (!ok) { freeSslShowMessage(errorText, 'error'); return; }
+            const { ok, errorText, status } = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(itemId), null, 'DELETE');
+            if (!ok) {
+                // 13/12/2026: 404 = item đã mất rồi — coi như xóa xong,
+                // dọn UI nếu đang hiển thị nó, thay vì báo lỗi.
+                if (status === 404) {
+                    if (freeSslStorageId === itemId || freeSslCurrentOrderId === itemId) {
+                        freeSslHandleExpiredSession();
+                    }
+                    await freeSslLoadStoredList(false);
+                    return;
+                }
+                freeSslShowMessage(errorText, 'error');
+                return;
+            }
             if (localStorage.getItem('freessl_active_storage_id') === itemId) {
                 freeSslRememberActiveStorageId(null);
             }
-            freeSslShowMessage('Đã xóa SSL đã lưu.', 'success');
+            // 13/12/2026: xóa đúng item đang hiển thị thì reset form về
+            // bước 1 nhưng GIỮ domain để user tạo lại order ngay (trước
+            // đây form vẫn hiển thị item đã xóa như thể còn sống).
+            if (freeSslStorageId === itemId || freeSslCurrentOrderId === itemId) {
+                const keptDomain = document.getElementById('freesslDomain').value;
+                freeSslHandleExpiredSession();
+                document.getElementById('freesslDomain').value = keptDomain;
+                freeSslShowMessage('Đã xóa SSL đã lưu. Domain đã giữ lại — bấm Bắt đầu để tạo order mới.', 'success');
+            } else {
+                freeSslShowMessage('Đã xóa SSL đã lưu.', 'success');
+            }
             await freeSslLoadStoredList();
         }
 
@@ -3996,6 +4267,53 @@
             el.innerHTML = msg ? `<div class="message-${type}">${escapeHtml(msg)}</div>` : '';
         }
 
+        // 13/12/2026: thông báo giới hạn tốc độ rõ ràng (bucket sensitive
+        // 10/phút cho /api/ssl-free/) thay vì lỗi chung chung.
+        function freeSslShowRateLimited(retryAfter) {
+            const secs = Math.max(1, Math.ceil(retryAfter || 60));
+            const msg = 'Quá nhiều thao tác — server giới hạn 10 lần/phút. Thử lại sau ' + secs + ' giây.';
+            freeSslShowMessage(msg, 'error');
+            freeSslLog(msg, 'error');
+        }
+
+        // 13/12/2026: chặn thao tác khi đang trong thời gian bị giới hạn
+        // (do 1 lần 429 trước đó đặt mốc) — trả true nếu đã chặn.
+        function freeSslCheckRateLimited() {
+            if (freeSslRateLimitedUntil && Date.now() < freeSslRateLimitedUntil) {
+                const secs = Math.ceil((freeSslRateLimitedUntil - Date.now()) / 1000);
+                const msg = 'Đang bị giới hạn thao tác, thử lại sau ' + secs + ' giây.';
+                freeSslShowMessage(msg, 'error');
+                freeSslLog(msg, 'error');
+                return true;
+            }
+            return false;
+        }
+
+        // 13/12/2026: session đã hết hạn/không còn trên server (bị xóa,
+        // TTL 7 ngày hết, hoặc server restart) — dọn sạch trạng thái chết
+        // để user tạo order mới, không để UI kẹt trên session đã mất
+        // (Verify/Finalize bấm vào cũng chỉ 404). Tăng generation để
+        // restore muộn (nếu có) không ghi đè lại session đã dọn.
+        function freeSslHandleExpiredSession() {
+            freeSslStopStatusMonitor();
+            freeSslSessionGeneration += 1;
+            freeSslSessionId = null;
+            freeSslStorageId = null;
+            try { localStorage.removeItem('freessl_active_storage_id'); } catch (e) { /* bỏ qua */ }
+            document.getElementById('freesslChallengeCard').style.display = 'none';
+            document.getElementById('freesslFinalizeCard').style.display = 'none';
+            document.getElementById('freesslResultArea').classList.remove('show');
+            document.getElementById('freesslCheckResults').innerHTML = '';
+            freeSslLastCheckResultsHtml = '';
+            const authzEl = document.getElementById('freesslAuthzProgress');
+            if (authzEl) authzEl.innerHTML = '';
+            freeSslDomainProgressHtml = '';
+            freeSslSetStep(1);
+            freeSslSetActionState('pending');
+            freeSslLog('Phiên SSL đã hết hạn hoặc không còn trên server (có thể server đã khởi động lại). Hãy tạo order mới.', 'error');
+            freeSslShowMessage('Phiên đã hết hạn — bấm "+ Thêm order mới" để tạo lại.', 'error');
+        }
+
         function freeSslSetLoading(show, text) {
             document.getElementById('freesslLoading').classList.toggle('show', show);
             if (text) document.getElementById('freesslLoadingText').textContent = text;
@@ -4011,6 +4329,8 @@
         }
 
         async function freeSslStart() {
+            // 13/12/2026: đang trong thời gian bị giới hạn thì chặn ngay.
+            if (freeSslCheckRateLimited()) return;
             const domain = document.getElementById('freesslDomain').value.trim().toLowerCase();
             const _firstToken = (domain.split(/[\s,;]+/).find(Boolean) || '').replace(/^\*\./, '');
             const email = _firstToken ? `admin@${_firstToken.replace(/^www\./, '')}` : '';
@@ -4075,11 +4395,19 @@
             document.getElementById('freesslResultArea').classList.remove('show');
 
             try {
-                const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/start', {
+                const startResp = await freeSslFetch('/api/ssl-free/start', {
                     domain, sans: freeSslSans, challenge_type: freeSslChallengeType, email, provider: freeSslProvider,
                     eab_kid: eabKid, eab_hmac: eabHmac
                 });
+                const { ok, data, errorText } = startResp;
                 if (!ok) {
+                    // 13/12/2026: 429 thì báo rõ thời gian chờ thay vì
+                    // lỗi chung chung.
+                    if (startResp.status === 429) {
+                        freeSslShowRateLimited(startResp.retryAfter);
+                        freeSslLog('Tạo đơn hàng thất bại: quá nhiều thao tác, thử lại sau.', 'error');
+                        return;
+                    }
                     freeSslShowMessage(errorText, 'error');
                     freeSslLog('Tạo đơn hàng thất bại: ' + errorText, 'error');
                     return;
@@ -4091,11 +4419,17 @@
                 // F14: server đã validate qua + sinh key/CSR xong mới trả 200.
                 freeSslAppendTerminal(`[INFO] Server đã sinh cặp khóa RSA 2048-bit + CSR và tạo ACME Order.`, 'info');
 
+                // 13/12/2026: order mới = session mới — tăng generation để
+                // restore muộn không đè lại order này.
+                freeSslSessionGeneration += 1;
                 freeSslSessionId = data.session_id;
                 freeSslRememberActiveStorageId(data.storage_id || null);
                 freeSslRenderChallenges(data.challenges, freeSslChallengeType, freeSslProvider);
                 document.getElementById('freesslChallengeCard').style.display = 'block';
                 document.getElementById('freesslCheckResults').innerHTML = '';
+                freeSslLastCheckResultsHtml = '';
+                const authzEl = document.getElementById('freesslAuthzProgress');
+                if (authzEl) authzEl.innerHTML = '';
                 freeSslDomainProgressHtml = '';
                 document.getElementById('freesslFinalizeCard').style.display = 'none';
                 freeSslSetStep(2);
@@ -4191,15 +4525,22 @@
                 freeSslShowMessage('Chưa có session. Hãy bắt đầu lại.', 'error');
                 return;
             }
+            // 13/12/2026: đang trong thời gian bị giới hạn thì chặn ngay,
+            // không gửi thêm request rồi lại 429.
+            if (freeSslCheckRateLimited()) return;
             const now = Date.now();
             if (!isForce && (freeSslStatus === 'processing' || freeSslStatus === 'finalizing' || freeSslStatus === 'issued')) {
-                if (!window._freeSslLastCheckClick || (now - window._freeSslLastCheckClick > 8000)) {
-                    window._freeSslLastCheckClick = now;
-                    freeSslLog('Đang thử kiểm tra lại trạng thái xác thực...', 'loading');
-                } else {
-                    freeSslLog('Session đang xử lý, vui lòng chờ thêm ít giây trước khi bấm lại...', 'info');
-                    return;
-                }
+                // 13/12/2026: quá 8s cũng CHỈ log rồi return — trước đây
+                // nhánh này rơi xuyên xuống dưới và gửi thêm 1 POST trong
+                // khi session đang bận, POST đó trả về results rỗng rồi
+                // client restart monitor xóa kết quả cũ.
+                freeSslLog('Phiên đang xử lý ở background — hệ thống sẽ tự cập nhật, không cần bấm lại.', 'info');
+                return;
+            }
+            // 13/12/2026: chống bấm đúp trong lúc 1 lượt check đang chạy.
+            if (freeSslCheckInFlight) {
+                freeSslLog('Đang kiểm tra DNS, vui lòng chờ lượt này xong...', 'info');
+                return;
             }
             window._freeSslLastCheckClick = now;
             freeSslAppendTerminal(`[REQ] Bắt đầu bước 3: Kiểm tra xác thực (Pre-check) DNS...`, 'req');
@@ -4208,9 +4549,67 @@
             freeSslAppendTerminal(`[INFO] Đang kiểm tra lại bản ghi từ DNS công cộng (Google 8.8.8.8, Cloudflare 1.1.1.1)...`, 'info');
             freeSslSetStep(3);
             freeSslSetActionState('processing');
+            // 13/12/2026: khóa nút + hiện trạng thái đang kiểm tra cho tới
+            // khi POST xong (finally mở lại) — trước đây nút vẫn bấm được
+            // trong lúc check nên user tưởng bị đơ rồi bấm liên tục.
+            const checkGen = freeSslSessionGeneration;
+            freeSslCheckInFlight = true;
+            const verifyBtn = document.getElementById('freesslVerifyBtn');
+            if (verifyBtn) {
+                verifyBtn.disabled = true;
+                verifyBtn.textContent = 'Đang kiểm tra DNS...';
+            }
 
             try {
-                const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/check-challenge', { session_id: freeSslSessionId });
+                let usedSid = freeSslSessionId;
+                let fetchResult = await freeSslFetch('/api/ssl-free/check-challenge', { session_id: usedSid });
+                // 13/12/2026: tự hồi phục sid cũ — sid trong bộ nhớ có thể
+                // đã lệch khỏi item đang hiển thị (restore muộn). Lấy lại
+                // sid từ item rồi thử lại 1 lần trước khi báo hết hạn.
+                if (!fetchResult.ok && fetchResult.status === 404 && freeSslStorageId) {
+                    const itemResp = await freeSslFetch('/api/ssl-free/item/' + encodeURIComponent(freeSslStorageId), null, 'GET', true);
+                    const freshSid = itemResp.ok && itemResp.data ? itemResp.data.session_id : null;
+                    if (freshSid && freshSid !== freeSslSessionId) {
+                        freeSslSessionId = freshSid;
+                        usedSid = freshSid;
+                        freeSslAppendTerminal(`[INFO] Session id đã đổi, thử lại pre-check với session mới...`, 'info');
+                        fetchResult = await freeSslFetch('/api/ssl-free/check-challenge', { session_id: usedSid });
+                    }
+                }
+                // 13/12/2026: bỏ phản hồi muộn — trong lúc check chạy mà
+                // user đã mở item khác / tạo order mới thì kết quả của
+                // session cũ không được vẽ đè lên session đang hiển thị.
+                if (fetchResult.ok && (usedSid !== freeSslSessionId || checkGen !== freeSslSessionGeneration)) {
+                    freeSslAppendTerminal(`[INFO] Session đã đổi trong lúc kiểm tra, bỏ kết quả cũ.`, 'info');
+                    return;
+                }
+                const { ok, data, errorText } = fetchResult;
+                if (!ok && fetchResult.status === 404) {
+                    // 13/12/2026: session đã mất hẳn (cả tự hồi phục sid
+                    // cũng không cứu được) — dọn sạch để user tạo order
+                    // mới thay vì chỉ báo lỗi rồi để UI kẹt.
+                    freeSslHandleExpiredSession();
+                    return;
+                }
+                if (!ok && fetchResult.status === 429) {
+                    freeSslShowRateLimited(fetchResult.retryAfter);
+                    freeSslSetActionState('pending');
+                    return;
+                }
+                // 13/12/2026: server trả busy khi session đang xử lý —
+                // vẽ lại kết quả lần trước (nếu có) rồi chờ monitor, đừng
+                // coi results rỗng là "chưa có gì" rồi xóa UI.
+                if (ok && data && data.busy) {
+                    freeSslAppendTerminal(`[INFO] ${data.message || 'Session đang xử lý ở background.'}`, 'info');
+                    if (Array.isArray(data.last_check_results) && data.last_check_results.length > 0) {
+                        freeSslRenderCheckResults(data.last_check_results, data.dns_cache_clear || []);
+                    }
+                    freeSslSetActionState(data.status || 'processing');
+                    freeSslRenderDomainProgress(data.domains || []);
+                    freeSslStartStatusMonitor();
+                    freeSslShowMessage('Phiên đang xử lý ở background — kết quả sẽ tự cập nhật, không cần bấm lại.', 'info');
+                    return;
+                }
                 if (!ok) {
                     freeSslSetActionState('invalid');
                     freeSslLog(errorText, 'error');
@@ -4232,17 +4631,12 @@
                 }
 
                 const results = Array.isArray(data.results) ? data.results : [];
-                let html = '';
                 let okCount = 0;
-                results.forEach(r => {
-                    if (r.ok) okCount += 1;
-                    html += `<div class="check-result-row ${r.ok ? 'ok' : 'fail'}">
-                        <div><strong>${escapeHtml(r.domain || '')}</strong><br><span class="small-line">${escapeHtml(r.detail || '')}</span></div>
-                    </div>`;
-                });
+                results.forEach(r => { if (r.ok) okCount += 1; });
                 if (results.length > 0) {
-                    document.getElementById('freesslCheckResults').innerHTML = html;
-                    freeSslDomainProgressHtml = html;
+                    // 13/12/2026: vẽ qua renderer chung (ô kết quả riêng,
+                    // kèm tóm tắt DNS công cộng) — không đụng tới ô progress.
+                    freeSslRenderCheckResults(results, data.dns_cache_clear || []);
                     results.forEach(r => {
                         const tag = r.ok ? 'success' : 'error';
                         freeSslAppendTerminal(`[${r.ok ? 'SUCCESS' : 'WAIT'}] ${r.domain}: ${r.detail}`, tag);
@@ -4303,6 +4697,15 @@
                 freeSslSetActionState('invalid');
                 freeSslLog(err.message, 'error');
                 freeSslShowMessage(err.message, 'error');
+            } finally {
+                // 13/12/2026: mở lại nút Verify sau mỗi lượt check (kể cả
+                // lỗi/timeout) — trạng thái nút theo đúng freeSslStatus
+                // hiện tại, không để kẹt ở "Đang kiểm tra DNS...".
+                freeSslCheckInFlight = false;
+                if (verifyBtn) {
+                    verifyBtn.disabled = (freeSslStatus === 'valid' || freeSslStatus === 'issued' || freeSslStatus === 'finalizing');
+                    verifyBtn.textContent = freeSslStatus === 'finalizing' ? 'Đang tự cấp cert...' : 'Bước 3: Kiểm tra xác thực (Pre-check)';
+                }
             }
         }
 
@@ -4311,21 +4714,48 @@
                 freeSslLog('Chưa có session để finalize', 'error');
                 return;
             }
+            // 13/12/2026: chống bấm đúp finalize — trước đây chỉ khóa
+            // nút, không có cờ in-flight, và nút được mở lại ở nhánh
+            // lỗi thay vì finally nên đường thoát không đồng nhất.
+            if (freeSslFinalizeInFlight) {
+                freeSslLog('Đang finalize, vui lòng chờ lượt này xong...', 'info');
+                return;
+            }
+            // 13/12/2026: đang trong thời gian bị giới hạn thì chặn ngay.
+            if (freeSslCheckRateLimited()) return;
+            freeSslFinalizeInFlight = true;
+            const finBtn = document.getElementById('freesslFinalizeBtn');
             freeSslAppendTerminal(`[REQ] Bước 4: Gửi yêu cầu ký và phát hành chứng chỉ (Finalize Order)...`, 'req');
             freeSslAppendTerminal(`[WAIT] Đang chờ CA phát hành chứng chỉ và thu thập Certificate Bundle...`, 'loading');
             freeSslSetLoading(true, 'Đang yêu cầu Let\'s Encrypt xác thực & cấp chứng chỉ...');
-            document.getElementById('freesslFinalizeBtn').disabled = true;
+            if (finBtn) finBtn.disabled = true;
             freeSslSetStep(4);
             freeSslSetActionState('finalizing');
             freeSslStartStatusMonitor();
 
             try {
-                const { ok, data, errorText } = await freeSslFetch('/api/ssl-free/finalize', { session_id: freeSslSessionId });
+                const fetchResult = await freeSslFetch('/api/ssl-free/finalize', { session_id: freeSslSessionId });
+                const { ok, data, errorText } = fetchResult;
                 if (!ok) {
-                    freeSslSetActionState('invalid');
+                    // 13/12/2026: 404 = session đã mất — dọn sạch để tạo
+                    // order mới; 429 = báo rõ thời gian chờ. Lỗi khác thì
+                    // trả về trạng thái trước đó (valid) để user bấm lại.
+                    if (fetchResult.status === 404) {
+                        freeSslHandleExpiredSession();
+                        return;
+                    }
+                    if (fetchResult.status === 429) {
+                        freeSslShowRateLimited(fetchResult.retryAfter);
+                        freeSslSetActionState('valid');
+                        return;
+                    }
+                    // 13/12/2026: trạng thái theo đúng server — finalize
+                    // timeout (408) thì server trả về 'pending', lỗi ACME
+                    // khác thì 'invalid' (xem _finalize_order_and_collect_cert).
+                    // Poller đang chạy sẽ đồng bộ lại trong 2s nếu lệch.
+                    freeSslSetActionState(fetchResult.status === 408 ? 'pending' : 'invalid');
                     freeSslLog(errorText, 'error');
                     freeSslShowMessage(errorText, 'error');
-                    document.getElementById('freesslFinalizeBtn').disabled = false;
                     return;
                 }
 
@@ -4351,9 +4781,16 @@
                 freeSslSetActionState('invalid');
                 freeSslLog(err.message, 'error');
                 freeSslShowMessage(err.message, 'error');
-                document.getElementById('freesslFinalizeBtn').disabled = false;
             } finally {
+                // 13/12/2026: mọi đường thoát (thành công, lỗi, timeout,
+                // exception) đều qua đây — mở khóa in-flight và đặt lại
+                // nút theo trạng thái thật (trước đây nút chỉ mở lại ở
+                // nhánh lỗi, không có finally nên timeout/abort kẹt nút).
+                freeSslFinalizeInFlight = false;
                 freeSslSetLoading(false);
+                if (finBtn) {
+                    finBtn.disabled = (freeSslStatus === 'processing' || freeSslStatus === 'finalizing' || freeSslStatus === 'issued');
+                }
             }
         }
 
@@ -4470,6 +4907,9 @@
             }
         }
         function freeSslReset() {
+            // 13/12/2026: reset = session mới — tăng generation để restore
+            // muộn không đè lại form trống này bằng session cũ.
+            freeSslSessionGeneration += 1;
             freeSslSessionId = null;
             freeSslStopStatusMonitor();
             freeSslRememberActiveStorageId(null);
@@ -4486,6 +4926,9 @@
             document.getElementById('freesslFinalizeCard').style.display = 'none';
             document.getElementById('freesslResultArea').classList.remove('show');
             document.getElementById('freesslCheckResults').innerHTML = '';
+            freeSslLastCheckResultsHtml = '';
+            const authzEl = document.getElementById('freesslAuthzProgress');
+            if (authzEl) authzEl.innerHTML = '';
             freeSslDomainProgressHtml = '';
             document.getElementById('freesslMessage').innerHTML = '';
             freeSslClearLog();
