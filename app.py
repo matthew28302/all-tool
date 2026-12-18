@@ -6214,52 +6214,40 @@ def _doh_first_success(domain: str, record_type: str) -> List[str]:
     return []
 
 
-def _discover_zone_ns(challenge_domain: str) -> tuple:
-    """Tìm nameserver quản lý (authoritative) của zone chứa domain.
-    Trả (ns_hostnames, True) khi tìm được, ([], False) khi không.
-    Hỏi NS qua DoH (Google rồi Cloudflare khi lỗi mạng). NS query cho
-    tên không phải apex trả no_records dứt khoát nên bóc dần label
-    trái (www.example.com -> example.com), dừng ở 2 label — không
-    bao giờ hỏi NS của public suffix. Không cache qua request."""
-    labels = [l for l in _host_to_ascii(challenge_domain).strip().rstrip('.').split('.') if l]
-    if len(labels) < 2:
-        return [], False
-    for start in range(len(labels) - 1):
-        candidate = '.'.join(labels[start:])
-        hosts = _doh_first_success(candidate, 'NS')
-        if hosts:
-            return [h.rstrip('.') for h in hosts], True
-        # [] cả khi no_records lẫn khi cả 2 provider đều lỗi — cứ bóc
-        # tiếp label; tới apex mà vẫn [] thì discovery coi như thất bại.
-    return [], False
+# 18/12/2026: pre-check TXT chuyển sang DNS public cố định theo yêu cầu
+# user — hỏi trực tiếp nameserver authoritative hay timeout (discovery
+# NS + resolve IP NS + UDP tới NS quản lý nối tiếp nhau, frontend abort
+# 30s). DNS public nhanh/ổn định hơn cho mục đích pre-check lan truyền.
+PUBLIC_DNS_RESOLVERS = (
+    ("Google", "8.8.8.8", "https://dns.google/resolve"),
+    ("Cloudflare", "1.1.1.1", "https://cloudflare-dns.com/dns-query"),
+    ("OpenDNS", "208.67.222.222", "https://doh.opendns.com/dns-query"),
+)
+PUBLIC_DNS_PER_RESOLVER_TIMEOUT = 2.5
+PUBLIC_DNS_TOTAL_DEADLINE = 3.5
 
 
-def _resolve_ns_ips(ns_host: str) -> List[str]:
-    """IP (A rồi AAAA) của 1 NS hostname qua DoH. Trả [] khi không
-    tra được IP nào — NS đó sẽ được ghi 'no_ip' ở kết quả."""
-    for rtype in ('A', 'AAAA'):
-        ips = _doh_first_success(ns_host, rtype)
-        if ips:
-            return ips
-    return []
-
-
-def _query_one_auth_ns(dns_name: str, ns_ip: str) -> tuple:
-    """Hỏi TXT trực tiếp 1 NS IP (authoritative, không qua resolver
-    đệ quy). Trả (kind, values): 'values' = có TXT; 'negative' =
-    trả lời dứt khoát không có TXT (NoAnswer/NXDOMAIN); 'error' =
-    timeout/không liên lạc được."""
+def _query_one_public_resolver(dns_name: str, resolver_ip: str) -> tuple:
+    """Hỏi TXT 1 resolver public. Trả (kind, values): 'values' = có TXT;
+    'negative' = trả lời dứt khoát không có TXT (NoAnswer/NXDOMAIN);
+    'error' = timeout/không liên lạc được. Không cache (resolver.cache
+    = None, quy tắc all-tool không cache kết quả check)."""
     try:
         resolver = dns.resolver.Resolver(configure=False)
         resolver.cache = None
-        resolver.nameservers = [ns_ip]
-        resolver.timeout = 1.5
-        resolver.lifetime = 2.0
+        resolver.nameservers = [resolver_ip]
+        resolver.timeout = PUBLIC_DNS_PER_RESOLVER_TIMEOUT
+        resolver.lifetime = PUBLIC_DNS_PER_RESOLVER_TIMEOUT
         answers = resolver.resolve(dns_name, 'TXT')
         found = []
         for rdata in answers:
-            for s in rdata.strings:
-                found.append(s.decode() if isinstance(s, bytes) else str(s))
+            # TXT dài bị chia nhiều string: nối lại thành 1 giá trị,
+            # đồng thời giữ từng mảnh cho tương thích giá trị ngắn.
+            parts = [x.decode() if isinstance(x, bytes) else str(x)
+                     for x in rdata.strings]
+            if len(parts) > 1:
+                found.append(''.join(parts))
+            found.extend(parts)
         return ('values', found)
     except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
         return ('negative', [])
@@ -6267,76 +6255,116 @@ def _query_one_auth_ns(dns_name: str, ns_ip: str) -> tuple:
         return ('error', [])
 
 
-def _check_txt_authoritative(dns_name: str, expected_value: str, challenge_domain: str) -> dict:
-    """Pre-check TXT đúng cách Let's Encrypt kiểm tra: hỏi trực tiếp
-    nameserver quản lý (authoritative) của zone, KHÔNG qua resolver
-    công cộng (Google 8.8.8.8, Cloudflare 1.1.1.1, OpenDNS, Quad9 —
-    LE không dùng chúng). LE chạy resolver đệ quy riêng (Unbound qua
-    Boulder/bdns), đi từ root xuống zone rồi hỏi thẳng NS quản lý;
-    chỉ quan sát TTL tối đa 60s nên không có cache nào để purge —
-    NS quản lý là nguồn sự thật (source of truth).
-    Quy tắc verdict (theo LE community/docs):
-    - ok khi giá trị TXT đúng có trên MỌI NS quản lý đã trả lời;
-    - NS nào trả lời dứt khoát là không có (NOERROR không TXT đúng,
-      hoặc NXDOMAIN) -> NOT ok (LE lấy negative từ 1 server là đủ);
-    - không NS nào trả lời được -> lookup_error (không kết luận).
-    Trả {"group", "values", "lookup_error", "all_ok"}; "group" là
-    {"dns_name", "nameservers": [{"ns", "ips", "ip", "ok", "values",
-    "error", "responded"}], "fallback", "fallback_detail"} để
-    frontend vẽ từng NS. Khi không tìm được NS quản lý (cả 2 DoH
-    đều lỗi) thì fallback về tra TXT qua DNS công cộng cũ để tool
-    vẫn chạy thay vì hỏng hẳn."""
-    group = {"dns_name": dns_name, "nameservers": [], "fallback": False, "fallback_detail": ""}
-    ns_hosts, found_ns = _discover_zone_ns(challenge_domain)
-    if not found_ns or not ns_hosts:
-        vals, lookup_err = _query_txt_values(dns_name)
-        group["fallback"] = True
-        group["fallback_detail"] = ("Không tra được nameserver quản lý của zone (lỗi DNS), "
-                                     "đã kiểm tra qua DNS công cộng thay thế — kết quả này "
-                                     "không phản ánh đúng những gì Let's Encrypt thấy.")
-        return {"group": group, "values": vals, "lookup_error": lookup_err,
-                "all_ok": (expected_value in vals) and not lookup_err}
-    # IP của từng NS (song song) rồi hỏi TXT trực tiếp từng IP (song song).
-    with ThreadPoolExecutor(max_workers=max(1, len(ns_hosts))) as pool:
-        ip_map = dict(zip(ns_hosts, pool.map(_resolve_ns_ips, ns_hosts)))
-    per_ns = {}
-    for host in ns_hosts:
-        per_ns[host] = {"ns": host, "ips": ip_map.get(host) or [], "ip": None,
-                        "ok": False, "values": [], "error": None, "responded": False}
-    jobs = [(host, ip) for host in ns_hosts for ip in (ip_map.get(host) or [])]
-    if jobs:
-        def _one(job):
-            host, ip = job
-            return host, ip, _query_one_auth_ns(dns_name, ip)
+def _query_one_public_doh(dns_name: str, doh_url: str) -> tuple:
+    """Hỏi TXT qua DoH JSON của cùng resolver public (song song với
+    UDP: nhiều host chặn UDP/53 nên UDP-only sẽ lookup_error oan).
+    Cùng hợp đồng (kind, values) với _query_one_public_resolver.
+    Không cache phía tool; TTL cache của resolver public là bản chất
+    pre-check lan truyền."""
+    try:
+        resp = _DOH_HTTP.get(
+            doh_url,
+            params={"name": _host_to_ascii(dns_name), "type": "TXT"},
+            headers={"Accept": "application/dns-json"},
+            timeout=PUBLIC_DNS_PER_RESOLVER_TIMEOUT,
+        )
+        if resp.status_code != 200:
+            return ('error', [])
+        data = resp.json()
+        status = data.get('Status')
+        if status == 3:
+            return ('negative', [])
+        if status != 0:
+            return ('error', [])
+        found = []
+        for ans in data.get('Answer', []) or []:
+            if ans.get('type') != 16:
+                continue
+            raw = str(ans.get('data', '')).strip()
+            if not raw:
+                continue
+            parts = re.findall(r'"([^"]*)"', raw)
+            if parts:
+                if len(parts) > 1:
+                    found.append(''.join(parts))
+                found.extend(parts)
+            else:
+                found.append(raw.strip('"'))
+        if found:
+            return ('values', found)
+        return ('negative', [])
+    except Exception:
+        return ('error', [])
 
-        with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
-            futs = {pool.submit(_one, j): j for j in jobs}
-            _done, _not_done = wait(futs, timeout=2.5)
-            for fut in _done:
-                host, ip, (kind, vals) = fut.result()
-                entry = per_ns[host]
+
+def _check_txt_public_dns(dns_name: str, expected_value: str) -> dict:
+    """Pre-check TXT qua DNS public cố định (Google 8.8.8.8, Cloudflare
+    1.1.1.1, OpenDNS 208.67.222.222), hỏi SONG SONG, timeout từng resolver 2,5s,
+    deadline tổng 3,5s — không discovery authoritative, không retry nối
+    tiếp, không cache. Logic verdict nhất quán:
+    - đạt (all_ok) khi >= 2/3 resolver thấy TXT đúng (đa số);
+    - 1/3 thấy đúng = đang lan truyền, chưa đạt (partial=True);
+    - 0 thấy mà >= 2 resolver đã trả lời = chưa đạt;
+    - < 2 resolver trả lời = lookup_error (chưa kết luận).
+    Trả {"group", "values", "lookup_error", "all_ok", "partial",
+    "ok_count", "responded_count"}; group = {"dns_name",
+    "source": "public_dns", "resolvers": [{"name", "ip", "ok",
+    "values", "error", "responded"}]} để frontend vẽ chip từng
+    resolver. Khóa API/session vẫn là auth_ns_check (tương thích dữ
+    liệu đã lưu), nội dung từ 18/12/2026 là resolver public."""
+    entries = {ip: {"name": name, "ip": ip, "ok": False, "values": [],
+                    "error": None, "responded": False}
+               for name, ip, _doh in PUBLIC_DNS_RESOLVERS}
+    # Mỗi resolver hỏi song song cả UDP lẫn DoH (6 task): host nào
+    # chặn UDP/53 vẫn có DoH trả lời, host nào DoH chậm vẫn có UDP.
+    pool = ThreadPoolExecutor(max_workers=len(PUBLIC_DNS_RESOLVERS) * 2)
+    try:
+        futs = {}
+        for _name, ip, doh_url in PUBLIC_DNS_RESOLVERS:
+            futs[pool.submit(_query_one_public_resolver, dns_name, ip)] = ip
+            futs[pool.submit(_query_one_public_doh, dns_name, doh_url)] = ip
+        # Thoát sớm khi đã đủ đa số >=2/3 thấy TXT đúng: không chờ
+        # resolver chậm nhất làm kéo dài lượt check vô ích.
+        try:
+            for fut in as_completed(futs, timeout=PUBLIC_DNS_TOTAL_DEADLINE):
+                ip = futs[fut]
+                try:
+                    kind, vals = fut.result()
+                except Exception:
+                    kind, vals = 'error', []
                 if kind == 'error':
                     continue
+                entry = entries[ip]
                 entry["responded"] = True
-                if entry["ip"] is None:
-                    entry["ip"] = ip
                 for v in vals:
                     if v not in entry["values"]:
                         entry["values"].append(v)
-    values = []
-    for host in ns_hosts:
-        entry = per_ns[host]
+                entry["ok"] = expected_value in entry["values"]
+                if sum(1 for e in entries.values() if e["ok"]) >= 2:
+                    break
+        except FuturesTimeoutError:
+            pass
+    finally:
+        # Không chờ future treo: deadline tổng là cứng, thread còn lại
+        # tự kết thúc theo timeout resolver của nó.
+        pool.shutdown(wait=False, cancel_futures=True)
+    for entry in entries.values():
         if not entry["responded"]:
-            entry["error"] = "no_response" if entry["ips"] else "no_ip"
-        else:
-            entry["ok"] = expected_value in entry["values"]
-        values.extend(entry["values"])
-    values = list(dict.fromkeys(values))
-    responded = [per_ns[h] for h in ns_hosts if per_ns[h]["responded"]]
-    lookup_error = len(responded) == 0
-    all_ok = (not lookup_error) and all(e["ok"] for e in responded)
-    group["nameservers"] = [per_ns[h] for h in ns_hosts]
-    return {"group": group, "values": values, "lookup_error": lookup_error, "all_ok": all_ok}
+            entry["error"] = "no_response"
+    resolvers = [entries[ip] for _name, ip, _doh in PUBLIC_DNS_RESOLVERS]
+    values = list(dict.fromkeys(
+        v for e in resolvers for v in e["values"]))
+    responded_count = sum(1 for e in resolvers if e["responded"])
+    ok_count = sum(1 for e in resolvers if e["ok"])
+    lookup_error = responded_count < 2
+    all_ok = (not lookup_error) and ok_count >= 2
+    partial = (not all_ok) and ok_count == 1 and not lookup_error
+    group = {"dns_name": dns_name, "source": "public_dns",
+             "resolvers": resolvers}
+    return {"group": group, "values": values,
+            "lookup_error": lookup_error, "all_ok": all_ok,
+            "partial": partial, "ok_count": ok_count,
+            "responded_count": responded_count}
 
 
 def _acme_status_to_str(status_obj) -> str:
@@ -7003,12 +7031,10 @@ def api_ssl_free_check_challenge():
             "status": "processing",
         })
 
-        # 13/12/2026 (phase 3): pre-check hỏi trực tiếp nameserver quản
-        # lý (authoritative) — đúng cách Let's Encrypt kiểm tra (LE chạy
-        # resolver riêng, hỏi thẳng NS quản lý, không dùng Google/
-        # Cloudflare/OpenDNS/Quad9). Bỏ hẳn vòng tra 5 resolver công
-        # cộng + cache-clear khỏi đường check (chúng chậm — OpenDNS/
-        # Quad9 hay timeout — mà LE không bao giờ hỏi tới).
+        # 18/12/2026: pre-check tra DNS public cố định (Google/
+        # Cloudflare/OpenDNS, song song, deadline tổng 3,5s) theo yêu cầu
+        # user — đường authoritative cũ hay timeout. Không cache kết
+        # quả check, chỉ chạy khi user bấm Pre-check.
         auth_lookup: Dict[str, dict] = {}
         if challenge_type == 'dns-01':
             dns_info = {}
@@ -7018,7 +7044,7 @@ def api_ssl_free_check_challenge():
 
             def _check_single_challenge(dname: str):
                 ch_domain, expected = dns_info.get(dname, ('', ''))
-                return dname, _check_txt_authoritative(dname, expected, ch_domain)
+                return dname, _check_txt_public_dns(dname, expected)
 
             with ThreadPoolExecutor(max_workers=max(1, len(dns_info))) as pool:
                 for dname, res in pool.map(_check_single_challenge, sorted(dns_info)):
@@ -7038,34 +7064,24 @@ def api_ssl_free_check_challenge():
                                                          "all_ok": False, "group": {}}
                     found_values = info["values"]
                     lookup_error = info["lookup_error"]
-                    group = info.get("group") or {}
-                    if group.get("fallback"):
-                        # Không tìm được NS quản lý: verdict theo DNS công cộng cũ.
-                        if lookup_error:
-                            # F4: lookup lỗi thì báo rõ, đừng nói 'Tìm được: Không có'.
-                            detail = ("Không tra cứu được bản ghi TXT (lỗi DNS — không liên lạc được "
-                                      "resolver). Chưa kết luận được bản ghi đã có hay chưa; kiểm tra "
-                                      "lại mạng DNS rồi bấm Pre-check lại.")
-                        elif expected_value in found_values:
-                            ok = True
-                            detail = f"Tìm thấy TXT record đúng: {expected_value}"
-                        else:
-                            detail = f"Chưa thấy giá trị đúng. Tìm được: {found_values or 'Không có'} | Cần: {expected_value}"
-                    elif lookup_error:
-                        detail = ("Không liên lạc được nameserver quản lý nào của zone "
-                                  "(lỗi DNS/timeout). Chưa kết luận được bản ghi đã có hay chưa; "
-                                  "kiểm tra lại mạng DNS rồi bấm Pre-check lại.")
+                    ok_count = int(info.get("ok_count") or 0)
+                    responded_count = int(info.get("responded_count") or 0)
+                    if lookup_error:
+                        detail = ("Không tra cứu được bản ghi TXT qua DNS public "
+                                  f"(chỉ {responded_count}/3 resolver trả lời, lỗi DNS/timeout). "
+                                  "Chưa kết luận được bản ghi đã có hay chưa; "
+                                  "bấm Pre-check lại sau ít phút.")
                     elif info.get("all_ok"):
                         ok = True
-                        ns_list = group.get("nameservers") or []
-                        detail = (f"Tìm thấy TXT đúng trên mọi nameserver quản lý "
-                                  f"({len(ns_list)} NS): {expected_value}")
+                        detail = (f"Tìm thấy TXT đúng trên DNS public "
+                                  f"({ok_count}/3 resolver): {expected_value}")
+                    elif info.get("partial"):
+                        detail = (f"TXT đúng mới thấy trên {ok_count}/3 resolver DNS public "
+                                  "— bản ghi đang lan truyền, chờ thêm rồi bấm Pre-check lại. "
+                                  f"Tìm được: {found_values or 'Không có'} | Cần: {expected_value}")
                     else:
-                        ns_list = group.get("nameservers") or []
-                        missing = [n.get("ns") for n in ns_list
-                                   if n.get("responded") and not n.get("ok")]
-                        detail = (f"Chưa có giá trị đúng trên mọi nameserver quản lý "
-                                  f"({', '.join(missing) or '—'} chưa có). "
+                        detail = (f"Chưa thấy TXT đúng trên DNS public "
+                                  f"(0/3 resolver, {responded_count}/3 đã trả lời). "
                                   f"Tìm được: {found_values or 'Không có'} | Cần: {expected_value}")
                 except Exception as e:
                     detail = "Không tra cứu được bản ghi TXT (lỗi DNS)."

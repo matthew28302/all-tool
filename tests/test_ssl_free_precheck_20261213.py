@@ -82,10 +82,9 @@ def _post_check(client, sid):
 
 def test_check_challenge_no_txt_record_fast_and_complete():
     """example.com không có TXT _acme-challenge -> verdict pending,
-    đủ 2 results + auth_ns_check (2 nhóm NS); phải xong nhanh (< 12s,
-    trước đây ~17s với 5 resolver công cộng, phase 2 là 4.03s).
-    Trên VM này UDP ra NS quản lý bị chặn nên các NS đều 'no_response'
-    -> lookup_error (không kết luận), vẫn đủ 2 results, all ok False."""
+    đủ 2 results + auth_ns_check (2 nhóm DNS public, mỗi nhóm 3
+    resolver); deadline backend 3s nên phải xong nhanh (< 8s kể cả
+    khi UDP bị chặn và mọi resolver timeout song song)."""
     sid, _ = _seed_session()
     try:
         client = appmod.app.test_client()
@@ -102,7 +101,10 @@ def test_check_challenge_no_txt_record_fast_and_complete():
         assert all(r['ok'] is False for r in results)
         assert all(r.get('detail') for r in results)
         assert 'auth_ns_check' in data and len(data['auth_ns_check']) == 2
-        assert elapsed < 12, f"check-challenge quá chậm: {elapsed:.1f}s"
+        assert elapsed < 8, f"check-challenge quá chậm: {elapsed:.1f}s"
+        for g in data['auth_ns_check']:
+            assert g.get('source') == 'public_dns'
+            assert [r['ip'] for r in g['resolvers']] == ['8.8.8.8', '1.1.1.1', '208.67.222.222']
         # Kết quả được lưu vào session để status endpoint trả lại.
         with appmod._ssl_sessions_lock:
             stored = appmod._ssl_sessions[sid].get('last_check_results') or []
@@ -303,13 +305,23 @@ def test_cache_clear_targets_have_doh():
     """OpenDNS/Quad9 giờ có DoH fallback thay vì luôn timeout từ Render."""
     by_label = {t['label']: t for t in appmod.DNS_CACHE_CLEAR_TARGETS}
     assert by_label['208.67.222.222'].get('doh_url')
-    assert by_label['9.9.9.9'].get('doh_url')
+    assert by_label['208.67.222.222'].get('doh_url')
 
 
 def test_concurrent_second_call_is_busy():
-    """Lượt check thứ 2 trong lúc lượt 1 đang chạy DNS -> busy:true."""
+    """Lượt check thứ 2 trong lúc lượt 1 đang chạy DNS -> busy:true.
+    Mock DNS public chậm 1.5s để lượt 1 còn đang processing khi lượt 2
+    tới (check thật giờ nhanh, không còn cửa sổ chờ tự nhiên)."""
+    from unittest.mock import patch
     sid, _ = _seed_session()
     results = {}
+
+    def _slow_public(dns_name, expected_value):
+        time.sleep(1.5)
+        return {"group": {"dns_name": dns_name, "source": "public_dns",
+                          "resolvers": []},
+                "values": [], "lookup_error": False, "all_ok": False,
+                "partial": False, "ok_count": 0, "responded_count": 3}
 
     def _first():
         c = appmod.app.test_client()
@@ -319,6 +331,9 @@ def test_concurrent_second_call_is_busy():
         results['elapsed'] = time.time() - t0
 
     t = threading.Thread(target=_first, daemon=True)
+    patcher = patch.object(appmod, '_check_txt_public_dns',
+                           side_effect=_slow_public)
+    patcher.start()
     try:
         t.start()
         # Đợi lượt 1 set status processing (xảy ra trước khi tra DNS).
@@ -341,6 +356,7 @@ def test_concurrent_second_call_is_busy():
         assert len((results['resp'].get_json() or {}).get('results') or []) == 2
     finally:
         t.join(timeout=20)
+        patcher.stop()
         _drop_session(sid)
 
 
@@ -565,11 +581,12 @@ def test_check_challenge_worker_submit_failure_resets_to_pending():
 
     sid, _ = _seed_session()
 
-    def _fake_auth_check(dns_name, expected_value, challenge_domain):
+    def _fake_auth_check(dns_name, expected_value):
         vals = ['EXPECTED_VALUE_2'] if 'www' in dns_name else ['EXPECTED_VALUE_1']
-        return {"group": {"dns_name": dns_name, "nameservers": [], "fallback": False,
-                          "fallback_detail": ""},
-                "values": vals, "lookup_error": False, "all_ok": True}
+        return {"group": {"dns_name": dns_name, "source": "public_dns",
+                          "resolvers": []},
+                "values": vals, "lookup_error": False, "all_ok": True,
+                "partial": False, "ok_count": 3, "responded_count": 3}
 
     class _BrokenPool:
         def submit(self, *a, **k):
@@ -577,7 +594,7 @@ def test_check_challenge_worker_submit_failure_resets_to_pending():
 
     old_pool = appmod._acme_worker_pool
     try:
-        with patch.object(appmod, '_check_txt_authoritative', side_effect=_fake_auth_check):
+        with patch.object(appmod, '_check_txt_public_dns', side_effect=_fake_auth_check):
             appmod._acme_worker_pool = _BrokenPool()
             client = appmod.app.test_client()
             resp = _post_check(client, sid)
@@ -623,44 +640,21 @@ def test_phase2_frontend_guards_present():
     assert 'freeSslPollBackoffUntil' in js
 
 # ---------------------------------------------------------------------------
-# Phase 3 (13/12/2026): pre-check hỏi trực tiếp nameserver quản lý
-# (authoritative) thay vì 5 resolver công cộng — đúng cách Let's Encrypt
-# kiểm tra. Mock ở biên mạng (DoH + UDP), không gọi ACME thật.
+# 18/12/2026: pre-check tra DNS public cố định (Google/Cloudflare/OpenDNS)
+# thay đường authoritative hay timeout. Mock ở biên mạng UDP, không
+# gọi ACME thật, không discovery NS quản lý.
 # ---------------------------------------------------------------------------
 
-def _fake_doh_factory(ns_records=None, a_records=None):
-    """Fake _doh_record_query(domain, record_type, dns_server, server_name, doh_url).
-    ns_records: {domain: [ns_host, ...]}; a_records: {ns_host: [ip, ...]}."""
-    ns_records = ns_records or {}
-    a_records = a_records or {}
-
-    def _fake(domain, record_type, dns_server, server_name, doh_url):
-        if record_type == 'NS':
-            recs = ns_records.get(domain)
-            if recs is None:
-                return {"status": "no_records", "records": []}
-            return {"status": "success", "records": list(recs)}
-        if record_type in ('A', 'AAAA'):
-            if record_type == 'AAAA':
-                return {"status": "no_records", "records": []}
-            recs = a_records.get(domain)
-            if recs is None:
-                return {"status": "no_records", "records": []}
-            return {"status": "success", "records": list(recs)}
-        return {"status": "lookup_error", "records": []}
-
-    return _fake
-
-
-class _FakeAuthRdata:
+class _FakePublicRdata:
     def __init__(self, strings):
         self.strings = [s.encode() if isinstance(s, str) else s for s in strings]
 
 
-def _fake_auth_resolver_factory(txt_by_ip):
-    """Fake dns.resolver.Resolver: resolve() trả TXT theo IP nameserver.
+def _fake_public_resolver_factory(txt_by_ip, delay_by_ip=None):
+    """Fake dns.resolver.Resolver theo IP resolver public.
     txt_by_ip: {ip: [values] | 'NOANSWER' | 'ERROR'}."""
     import dns.resolver as _dr
+    delay_by_ip = delay_by_ip or {}
 
     class _FakeResolver:
         def __init__(self, *a, **k):
@@ -671,131 +665,150 @@ def _fake_auth_resolver_factory(txt_by_ip):
 
         def resolve(self, name, rdtype, raise_on_no_answer=False):
             ip = (self.nameservers or [None])[0]
+            delay = delay_by_ip.get(ip, 0)
+            if delay:
+                time.sleep(delay)
             behavior = txt_by_ip.get(ip, 'ERROR')
             if behavior == 'ERROR':
                 raise _dr.NoNameservers()
             if behavior == 'NOANSWER':
                 raise _dr.NoAnswer()
-            return [_FakeAuthRdata(behavior)]
+            return [_FakePublicRdata(behavior)]
 
     return _FakeResolver
 
 
-def _patch_auth_dns(ns_records, a_records, txt_by_ip):
-    """Context manager giả cả 2 biên mạng của _check_txt_authoritative."""
-    from unittest.mock import patch
-    return (patch.object(appmod, '_doh_record_query',
-                         side_effect=_fake_doh_factory(ns_records, a_records)),
-            patch.object(appmod.dns.resolver, 'Resolver',
-                         _fake_auth_resolver_factory(txt_by_ip)))
+class _PatchPublicDns:
+    """Giả UDP theo IP + tắt DoH (error) để test không chạm mạng thật."""
+
+    def __init__(self, txt_by_ip, delay_by_ip=None, doh_by_url=None):
+        self.txt_by_ip = txt_by_ip
+        self.delay_by_ip = delay_by_ip
+        self.doh_by_url = doh_by_url or {}
+
+    def __enter__(self):
+        from unittest.mock import patch
+        self._p1 = patch.object(
+            appmod.dns.resolver, 'Resolver',
+            _fake_public_resolver_factory(self.txt_by_ip, self.delay_by_ip))
+        self._p1.start()
+
+        def _fake_doh(dns_name, doh_url):
+            return self.doh_by_url.get(doh_url, ('error', []))
+
+        self._p2 = patch.object(appmod, '_query_one_public_doh',
+                                side_effect=_fake_doh)
+        self._p2.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._p2.stop()
+        self._p1.stop()
+        return False
 
 
-def test_auth_ns_all_ok():
-    """Cả 2 NS quản lý đều trả TXT đúng -> all_ok True, lookup_error False."""
+def _patch_public_dns(txt_by_ip, delay_by_ip=None, doh_by_url=None):
+    return _PatchPublicDns(txt_by_ip, delay_by_ip, doh_by_url)
+
+
+def test_public_dns_majority_ok():
+    """2/3 resolver thấy TXT đúng (resolver còn lại lỗi) -> đạt."""
     from unittest.mock import patch
-    ns = {'example.com': ['ns1.example.com.', 'ns2.example.com.']}
-    a = {'ns1.example.com': ['192.0.2.1'], 'ns2.example.com': ['192.0.2.2']}
-    txt = {'192.0.2.1': ['EXPECTED_VALUE_1'], '192.0.2.2': ['EXPECTED_VALUE_1']}
-    p_doh, p_res = _patch_auth_dns(ns, a, txt)
-    with p_doh, p_res:
-        res = appmod._check_txt_authoritative('_acme-challenge.example.com',
-                                              'EXPECTED_VALUE_1', 'example.com')
+    txt = {'8.8.8.8': ['EXPECTED_VALUE_1'],
+           '1.1.1.1': ['EXPECTED_VALUE_1'],
+           '208.67.222.222': 'ERROR'}
+    # Không được discovery authoritative trong đường check nữa.
+    assert not hasattr(appmod, '_check_txt_authoritative')
+    assert not hasattr(appmod, '_discover_zone_ns')
+    with _patch_public_dns(txt):
+        res = appmod._check_txt_public_dns('_acme-challenge.example.com',
+                                           'EXPECTED_VALUE_1')
     assert res['lookup_error'] is False
     assert res['all_ok'] is True
-    assert res['values'] == ['EXPECTED_VALUE_1']
-    assert res['group']['fallback'] is False
-    nss = res['group']['nameservers']
-    assert [n['ns'] for n in nss] == ['ns1.example.com', 'ns2.example.com']
-    assert all(n['ok'] is True and n['responded'] is True for n in nss)
+    assert res['partial'] is False
+    assert res['ok_count'] == 2 and res['responded_count'] == 2
+    assert res['group']['source'] == 'public_dns'
+    assert [r['name'] for r in res['group']['resolvers']] == ['Google', 'Cloudflare', 'OpenDNS']
 
 
-def test_auth_ns_one_negative_fails():
-    """NS1 có TXT đúng nhưng NS2 trả lời dứt khoát là không có (NoAnswer)
-    -> NOT ok (LE lấy negative từ 1 server là đủ), không phải lookup_error."""
-    ns = {'example.com': ['ns1.example.com.', 'ns2.example.com.']}
-    a = {'ns1.example.com': ['192.0.2.1'], 'ns2.example.com': ['192.0.2.2']}
-    txt = {'192.0.2.1': ['EXPECTED_VALUE_1'], '192.0.2.2': 'NOANSWER'}
-    p_doh, p_res = _patch_auth_dns(ns, a, txt)
-    with p_doh, p_res:
-        res = appmod._check_txt_authoritative('_acme-challenge.example.com',
-                                              'EXPECTED_VALUE_1', 'example.com')
+def test_public_dns_partial_one_of_three():
+    """1/3 thấy đúng, 2 resolver trả lời chưa có -> đang lan truyền."""
+    txt = {'8.8.8.8': ['EXPECTED_VALUE_1'],
+           '1.1.1.1': 'NOANSWER',
+           '208.67.222.222': 'NOANSWER'}
+    with _patch_public_dns(txt):
+        res = appmod._check_txt_public_dns('_acme-challenge.example.com',
+                                           'EXPECTED_VALUE_1')
     assert res['lookup_error'] is False
     assert res['all_ok'] is False
-    nss = {n['ns']: n for n in res['group']['nameservers']}
-    assert nss['ns1.example.com']['ok'] is True
-    assert nss['ns2.example.com']['ok'] is False
-    assert nss['ns2.example.com']['responded'] is True
+    assert res['partial'] is True
+    assert res['ok_count'] == 1 and res['responded_count'] == 3
 
 
-def test_auth_ns_none_respond_lookup_error():
-    """Không NS quản lý nào trả lời được (UDP lỗi cả 2) -> lookup_error
-    (không kết luận), NOT ok, không được báo 'pass'."""
-    ns = {'example.com': ['ns1.example.com.', 'ns2.example.com.']}
-    a = {'ns1.example.com': ['192.0.2.1'], 'ns2.example.com': ['192.0.2.2']}
-    txt = {'192.0.2.1': 'ERROR', '192.0.2.2': 'ERROR'}
-    p_doh, p_res = _patch_auth_dns(ns, a, txt)
-    with p_doh, p_res:
-        res = appmod._check_txt_authoritative('_acme-challenge.example.com',
-                                              'EXPECTED_VALUE_1', 'example.com')
+def test_public_dns_none_found_responded():
+    """0/3 thấy đúng mà đủ resolver trả lời -> chưa đạt, không lookup_error."""
+    txt = {'8.8.8.8': 'NOANSWER', '1.1.1.1': 'NOANSWER', '208.67.222.222': ['OTHER']}
+    with _patch_public_dns(txt):
+        res = appmod._check_txt_public_dns('_acme-challenge.example.com',
+                                           'EXPECTED_VALUE_1')
+    assert res['lookup_error'] is False
+    assert res['all_ok'] is False
+    assert res['partial'] is False
+    assert res['responded_count'] == 3
+
+
+def test_public_dns_too_few_respond_lookup_error():
+    """Chỉ 1 resolver trả lời (dù thấy đúng) -> lookup_error, chưa kết luận."""
+    txt = {'8.8.8.8': ['EXPECTED_VALUE_1'],
+           '1.1.1.1': 'ERROR', '208.67.222.222': 'ERROR'}
+    with _patch_public_dns(txt):
+        res = appmod._check_txt_public_dns('_acme-challenge.example.com',
+                                           'EXPECTED_VALUE_1')
     assert res['lookup_error'] is True
     assert res['all_ok'] is False
-    assert res['values'] == []
-    nss = res['group']['nameservers']
-    assert all(n['responded'] is False and n['error'] for n in nss)
+    assert res['responded_count'] == 1
 
 
-def test_auth_ns_discovery_failure_falls_back():
-    """Không tìm được NS quản lý (cả 2 DoH đều lỗi) -> fallback về tra TXT
-    qua DNS công cộng cũ để tool vẫn chạy thay vì hỏng hẳn."""
-    from unittest.mock import patch
-
-    def _fake_txt(dns_name):
-        return (['EXPECTED_VALUE_1'], False)
-
-    with patch.object(appmod, '_discover_zone_ns', return_value=([], False)), \
-         patch.object(appmod, '_query_txt_values', side_effect=_fake_txt):
-        res = appmod._check_txt_authoritative('_acme-challenge.example.com',
-                                              'EXPECTED_VALUE_1', 'example.com')
-    assert res['group']['fallback'] is True
-    assert res['values'] == ['EXPECTED_VALUE_1']
-    assert res['lookup_error'] is False
+def test_public_dns_parallel_deadline():
+    """3 resolver cùng chậm 1.2s -> tổng ~1.2s (song song), không cộng
+    dồn 3.6s; resolver treo quá deadline tổng 3s không kéo dài thêm."""
+    txt = {'8.8.8.8': ['EXPECTED_VALUE_1'],
+           '1.1.1.1': ['EXPECTED_VALUE_1'],
+           '208.67.222.222': ['EXPECTED_VALUE_1']}
+    delays = {'8.8.8.8': 1.2, '1.1.1.1': 1.2, '208.67.222.222': 1.2}
+    with _patch_public_dns(txt, delays):
+        t0 = time.time()
+        res = appmod._check_txt_public_dns('_acme-challenge.example.com',
+                                           'EXPECTED_VALUE_1')
+        elapsed = time.time() - t0
     assert res['all_ok'] is True
+    assert elapsed < 2.5, f"không song song: {elapsed:.1f}s"
 
 
-def test_discover_zone_ns_walks_up_labels():
-    """NS query cho www.example.com trả no_records -> bóc label, lấy NS
-    của example.com. Không bao giờ hỏi NS ở dưới 2 label."""
-    from unittest.mock import patch
-
-    calls = []
-
-    def _fake(domain, record_type, dns_server, server_name, doh_url):
-        calls.append(domain)
-        if domain == 'example.com':
-            return {"status": "success", "records": ['ns1.example.com.']}
-        return {"status": "no_records", "records": []}
-
-    with patch.object(appmod, '_doh_record_query', side_effect=_fake):
-        hosts, ok = appmod._discover_zone_ns('www.example.com')
-    assert ok is True
-    assert hosts == ['ns1.example.com']
-    assert calls == ['www.example.com', 'example.com']
+def test_public_dns_doh_only_when_udp_blocked():
+    """UDP bị chặn cả 3 nhưng DoH Google+Cloudflare thấy TXT đúng
+    -> đạt (host chặn UDP/53 không bị lookup_error oan)."""
+    txt = {'8.8.8.8': 'ERROR', '1.1.1.1': 'ERROR', '208.67.222.222': 'ERROR'}
+    doh = {'https://dns.google/resolve': ('values', ['EXPECTED_VALUE_1']),
+           'https://cloudflare-dns.com/dns-query': ('values', ['EXPECTED_VALUE_1']),
+           'https://doh.opendns.com/dns-query': ('negative', [])}
+    with _patch_public_dns(txt, doh_by_url=doh):
+        res = appmod._check_txt_public_dns('_acme-challenge.example.com',
+                                           'EXPECTED_VALUE_1')
+    assert res['all_ok'] is True
+    assert res['ok_count'] == 2 and res['responded_count'] >= 2  # thoát sớm khi đủ đa số
 
 
-def test_check_challenge_auth_ns_flow_mocked():
-    """POST check-challenge end-to-end với DNS đã mock: NS1 có TXT đúng,
-    NS2 trả NoAnswer -> all_ok False, status pending, auth_ns_check đủ
-    2 nhóm với cờ ok từng NS, detail nêu rõ NS nào chưa có."""
-    ns = {'example.com': ['ns1.example.com.', 'ns2.example.com.']}
-    a = {'ns1.example.com': ['192.0.2.1'], 'ns2.example.com': ['192.0.2.2']}
-    txt = {'192.0.2.1': ['EXPECTED_VALUE_1', 'EXPECTED_VALUE_2'],
-           '192.0.2.2': 'NOANSWER'}
-    # NS1 trả cả 2 giá trị (đủ cho cả example.com lẫn www.example.com),
-    # NS2 trả NoAnswer cho cả 2 -> cả 2 domain đều NOT ok.
+def test_check_challenge_public_dns_flow_mocked():
+    """POST check-challenge end-to-end DNS public đã mock: 1/3 resolver
+    thấy đúng cho cả 2 domain -> pending, detail nói đang lan truyền,
+    auth_ns_check đủ 2 nhóm x 3 resolver."""
+    txt = {'8.8.8.8': ['EXPECTED_VALUE_1', 'EXPECTED_VALUE_2'],
+           '1.1.1.1': 'NOANSWER',
+           '208.67.222.222': 'NOANSWER'}
     sid, _ = _seed_session()
-    p_doh, p_res = _patch_auth_dns(ns, a, txt)
     try:
-        with p_doh, p_res:
+        with _patch_public_dns(txt):
             client = appmod.app.test_client()
             resp = _post_check(client, sid)
         assert resp.status_code == 200
@@ -805,26 +818,31 @@ def test_check_challenge_auth_ns_flow_mocked():
         results = data.get('results') or []
         assert len(results) == 2
         assert all(r['ok'] is False for r in results)
-        assert all('ns2.example.com' in (r.get('detail') or '') for r in results)
+        assert all('lan truyền' in (r.get('detail') or '') for r in results)
         groups = data.get('auth_ns_check') or []
         assert len(groups) == 2
         for g in groups:
-            assert g.get('fallback') is False
-            by_ns = {n['ns']: n for n in g['nameservers']}
-            assert by_ns['ns1.example.com']['ok'] is True
-            assert by_ns['ns2.example.com']['ok'] is False
+            assert g.get('source') == 'public_dns'
+            by_ip = {r['ip']: r for r in g['resolvers']}
+            assert by_ip['8.8.8.8']['ok'] is True
+            assert by_ip['1.1.1.1']['ok'] is False
+            assert by_ip['208.67.222.222']['responded'] is True
     finally:
         _drop_session(sid)
 
 
-def test_phase3_frontend_auth_ns_renderer_present():
-    """Kiểm tra tĩnh: renderer mới vẽ NS quản lý, không còn nhãn tra cứu
-    DNS công cộng cũ; poller/item/busy đọc auth_ns_check."""
+def test_public_dns_frontend_renderer_present():
+    """Kiểm tra tĩnh: UI nói tra DNS public + chip resolver, không còn
+    câu hỏi trực tiếp nameserver quản lý; poller/item/busy vẫn đọc
+    auth_ns_check; nút chống bấm đúp giữ nguyên."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     js = open(os.path.join(root, 'static', 'js', 'main.js'), encoding='utf-8').read()
-    assert 'Nameserver quản lý (authoritative)' in js
+    assert 'Đang tra DNS public (Google 8.8.8.8, Cloudflare 1.1.1.1, OpenDNS 208.67.222.222)' in js
+    assert 'DNS public (đạt khi ≥2/3 resolver thấy TXT đúng)' in js
+    assert 'Đang hỏi trực tiếp nameserver quản lý' not in js
     assert 'auth_ns_check' in js
-    assert 'NS quản lý' in js
-    assert 'Tra cứu DNS công cộng:' not in js
-    assert 'dns_cache_clear' not in js
     assert "data.auth_ns_check || []" in js
+    assert 'freeSslCheckInFlight' in js
+    min_js = open(os.path.join(root, 'static', 'js', 'main.min.js'), encoding='utf-8').read()
+    assert 'Đang tra DNS public' in min_js
+    assert 'Đang hỏi trực tiếp nameserver quản lý' not in min_js

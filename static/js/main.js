@@ -3431,28 +3431,28 @@
                     <div><strong>${escapeHtml(r.domain || '')}</strong><br><span class="small-line">${escapeHtml(r.detail || '')}</span></div>
                 </div>`;
             });
-            // 13/12/2026 (phase 3): vẽ kết quả hỏi trực tiếp nameserver
-            // quản lý (authoritative) — 1 chip cho mỗi NS (✓ có TXT đúng,
-            // ✗ chưa có / không trả lời được), kèm tên NS để user biết
-            // NS nào chưa có bản ghi. Nhóm fallback (không tra được NS
-            // quản lý) thì ghi rõ đã kiểm tra qua DNS công cộng thay thế.
+            // 18/12/2026: vẽ kết quả tra DNS public — 1 chip cho mỗi
+            // resolver (Google/Cloudflare/OpenDNS, ✓ có TXT đúng, ✗ chưa
+            // có / không trả lời được). Dữ liệu cũ đã lưu (nameservers
+            // authoritative) vẫn vẽ được để không mất lịch sử check.
             const groups = Array.isArray(authNsCheck) ? authNsCheck : [];
             const nsChips = [];
-            let hasFallback = false;
+            let hasPublic = false;
             groups.forEach(group => {
-                const nsList = Array.isArray(group.nameservers) ? group.nameservers : [];
+                const isPublic = group.source === 'public_dns' || Array.isArray(group.resolvers);
+                if (isPublic) hasPublic = true;
+                const nsList = Array.isArray(group.resolvers) ? group.resolvers
+                    : (Array.isArray(group.nameservers) ? group.nameservers : []);
                 nsList.forEach(n => {
-                    const label = n.ns || n.ip || 'NS';
+                    const label = n.name ? `${n.name} ${n.ip || ''}`.trim() : (n.ns || n.ip || 'DNS');
                     const mark = n.ok ? '✓' : '✗';
                     const cls = n.ok ? 'ok' : 'fail';
                     nsChips.push(`<span class="check-result-row ${cls}" style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;font-size:.8rem;">${mark} ${escapeHtml(String(label))}</span>`);
                 });
-                if (group.fallback) hasFallback = true;
             });
             if (nsChips.length > 0) {
-                html += `<div class="small-line" style="margin-top:6px;">Nameserver quản lý (authoritative): ${nsChips.join('')}</div>`;
-            } else if (hasFallback) {
-                html += `<div class="small-line" style="margin-top:6px;">Không tra được NS quản lý — đã kiểm tra qua DNS công cộng thay thế.</div>`;
+                const sourceLabel = hasPublic ? 'DNS public (đạt khi ≥2/3 resolver thấy TXT đúng)' : 'Nameserver quản lý (kết quả cũ)';
+                html += `<div class="small-line" style="margin-top:6px;">${sourceLabel}: ${nsChips.join('')}</div>`;
             }
             if (html === freeSslLastCheckResultsHtml) return;
             freeSslLastCheckResultsHtml = html;
@@ -4552,9 +4552,10 @@
             }
             window._freeSslLastCheckClick = now;
             freeSslAppendTerminal(`[REQ] Bắt đầu bước 3: Kiểm tra xác thực (Pre-check) DNS...`, 'req');
-            // 13/12/2026 (phase 3): hỏi trực tiếp nameserver quản lý
-            // (cách Let's Encrypt kiểm tra) thay vì tra lại DNS công cộng.
-            freeSslAppendTerminal(`[INFO] Đang hỏi trực tiếp nameserver quản lý của domain (cách Let's Encrypt kiểm tra)...`, 'info');
+            // 18/12/2026: tra DNS public (Google/Cloudflare/OpenDNS)
+            // song song, deadline backend 3,5s — bỏ đường authoritative
+            // hay timeout theo yêu cầu user.
+            freeSslAppendTerminal(`[INFO] Đang tra DNS public (Google 8.8.8.8, Cloudflare 1.1.1.1, OpenDNS 208.67.222.222)...`, 'info');
             freeSslSetStep(3);
             freeSslSetActionState('processing');
             // 13/12/2026: khóa nút + hiện trạng thái đang kiểm tra cho tới
@@ -4628,20 +4629,18 @@
                 if (data.current_run_id) freeSslCurrentRunId = data.current_run_id;
                 freeSslApplyProgressLogs(data.progress_logs || [], freeSslCurrentRunId);
 
-                // 13/12/2026 (phase 3): ghi từng NS quản lý vào terminal
-                // (✓ có TXT đúng, ✗ chưa có / không trả lời được) thay vì
-                // 5 resolver công cộng cũ — LE không hỏi tới chúng.
+                // 18/12/2026: ghi từng resolver DNS public vào terminal
+                // (✓ có TXT đúng, ✗ chưa có / không trả lời được).
                 if (Array.isArray(data.auth_ns_check) && data.auth_ns_check.length > 0) {
                     data.auth_ns_check.forEach(group => {
-                        const nsList = Array.isArray(group.nameservers) ? group.nameservers : [];
+                        const nsList = Array.isArray(group.resolvers) ? group.resolvers
+                            : (Array.isArray(group.nameservers) ? group.nameservers : []);
                         nsList.forEach(ns => {
                             const statusText = ns.ok ? 'có TXT đúng'
                                 : (ns.error ? `không trả lời được (${ns.error})` : 'chưa có TXT đúng');
-                            window.freeSslAppendTerminal(`[INFO] NS quản lý [${ns.ns || ns.ip || 'NS'}]: ${statusText}`, ns.ok ? 'info' : 'warn');
+                            const label = ns.name ? `${ns.name} ${ns.ip || ''}`.trim() : (ns.ns || ns.ip || 'DNS');
+                            window.freeSslAppendTerminal(`[INFO] DNS public [${label}]: ${statusText}`, ns.ok ? 'info' : 'warn');
                         });
-                        if (group.fallback) {
-                            window.freeSslAppendTerminal(`[INFO] ${group.dns_name || ''}: không tra được NS quản lý, đã kiểm tra qua DNS công cộng thay thế.`, 'warn');
-                        }
                     });
                 }
 
@@ -4660,7 +4659,7 @@
                         freeSslAppendTerminal(`[SUCCESS] Tất cả bản ghi DNS TXT đã khớp! Đang gửi tín hiệu Answer Challenge tới ACME Server...`, 'success');
                         freeSslAppendTerminal(`[WAIT] Đang chờ ACME Server xác nhận Authorization...`, 'loading');
                     } else {
-                        freeSslAppendTerminal(`[WAIT] Còn bản ghi chưa khớp trên nameserver quản lý (${okCount}/${results.length}). Kiểm tra lại bản ghi TXT trong zone DNS rồi bấm Pre-check lại.`, 'warning');
+                        freeSslAppendTerminal(`[WAIT] Còn bản ghi chưa khớp trên DNS public (${okCount}/${results.length}). Kiểm tra lại bản ghi TXT trong zone DNS, chờ lan truyền rồi bấm Pre-check lại.`, 'warning');
                     }
                 } else if (data.message) {
                     freeSslAppendTerminal(`[INFO] ${data.message}`, 'info');
