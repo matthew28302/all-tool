@@ -1,7 +1,7 @@
 ---
 title: All Tool
 emoji: 🛠️
-colorFrom: teal
+colorFrom: green
 colorTo: green
 sdk: gradio
 sdk_version: 5.49.1
