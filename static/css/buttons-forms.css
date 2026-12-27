@@ -1,0 +1,465 @@
+/* all-tool — buttons-forms.css · Nhóm C: nút + form controls + navigation
+ * Hallmark floor: mọi màu qua token :root (kế thừa token style.css, chỉ thêm
+ * token thành phần dưới đây); không transition: all (chỉ transform, opacity);
+ * không gradient; không tracked-caps; :focus-visible rõ; prefers-reduced-motion.
+ * Load sau style.min.css nên rule cùng độ đặc hiệu sẽ thắng rule cũ.
+ * Không đổi id/class/text tiếng Việt, không đụng hợp đồng JS (switchTab dùng
+ * .tab-btn[data-tab] + .active + aria-selected + #tabSelect — giữ nguyên).
+ */
+:root {
+    /* Token thành phần (nhóm C) — dẫn xuất từ token gốc style.css */
+    --c-teal-deep: #005454;
+    --c-teal-ink: #004d4d;
+    --c-danger: #b91c1c;
+    --c-danger-strong: #991b1b;
+    --c-danger-soft: #fef2f2;
+    --c-green: #15803d;
+    --c-green-strong: #166534;
+    --c-sky: #0369a1;
+    --c-sky-strong: #075985;
+    --c-orange: #c2410c;
+    --c-orange-strong: #9a3412;
+    --c-focus-ring: rgba(0, 102, 102, 0.22);
+    --c-radius-sm: 8px;
+    --c-radius-md: 10px;
+    --c-radius-lg: 12px;
+    --c-btn-height: 44px;
+    --c-input-height: 46px;
+}
+
+html, body { overflow-x: clip; }
+
+/* ================= 1. Hệ thống nút ================= */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--c-btn-height);
+    padding: 10px 18px;
+    font-family: var(--font-sans);
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+    color: var(--ui-text);
+    background: #ffffff;
+    border: 1.5px solid var(--ui-line-strong);
+    border-radius: var(--c-radius-md);
+    box-shadow: 0 1px 2px rgba(15, 33, 56, 0.06);
+    cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.btn .icon { display: inline-flex; align-items: center; justify-content: center; }
+.btn .icon svg { width: 18px; height: 18px; }
+
+/* Primary duy nhất: nền teal đậm, chữ trắng, tương phản cao — nhìn là thấy */
+.btn-primary {
+    background: var(--color-teal-700);
+    border-color: var(--color-teal-700);
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(0, 102, 102, 0.28);
+}
+.btn-primary:hover { background: var(--c-teal-deep); border-color: var(--c-teal-deep); color: #ffffff; }
+.btn-primary:active { background: var(--c-teal-ink); border-color: var(--c-teal-ink); }
+
+/* Secondary: nền trắng, viền rõ, chữ ink đậm (không dùng xám nhạt) */
+.btn-secondary {
+    background: #ffffff;
+    border-color: var(--ui-line-strong);
+    color: var(--color-ink-700);
+}
+.btn-secondary:hover { background: var(--ui-accent-soft); border-color: var(--ui-accent); color: var(--color-teal-700); }
+
+/* Danger: đỏ đậm, chữ trắng */
+.btn-danger {
+    background: var(--c-danger);
+    border-color: var(--c-danger);
+    color: #ffffff;
+}
+.btn-danger:hover { background: var(--c-danger-strong); border-color: var(--c-danger-strong); color: #ffffff; }
+
+/* Các biến thể cũ gom về cùng hệ: nền đặc, chữ trắng, tương phản ≥ 4.5:1 */
+.btn-success, .btn-green { background: var(--c-green); border-color: var(--c-green); color: #ffffff; }
+.btn-success:hover, .btn-green:hover { background: var(--c-green-strong); border-color: var(--c-green-strong); color: #ffffff; }
+.btn-info { background: var(--c-sky); border-color: var(--c-sky); color: #ffffff; }
+.btn-info:hover { background: var(--c-sky-strong); border-color: var(--c-sky-strong); color: #ffffff; }
+.btn-orange { background: var(--c-orange); border-color: var(--c-orange); color: #ffffff; }
+.btn-orange:hover { background: var(--c-orange-strong); border-color: var(--c-orange-strong); color: #ffffff; }
+
+/* Ghost: chỉ dùng cho hành động phụ trong hàng công cụ */
+.btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--color-teal-700);
+}
+.btn-ghost:hover { background: var(--ui-accent-soft); border-color: transparent; color: var(--c-teal-deep); }
+
+.btn:active { transform: translateY(1px); }
+.btn:disabled, .btn[disabled], .btn[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: not-allowed;
+    box-shadow: none;
+    transform: none;
+}
+.btn:disabled:hover { transform: none; }
+
+.btn-compact { min-height: 36px; padding: 6px 12px; font-size: 0.88rem; }
+.btn-group { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* Focus: vòng teal đậm 3px, hiện ngay, không bị nền nút nuốt */
+.btn:focus-visible,
+.tab-btn:focus-visible,
+.dns-view-btn:focus-visible,
+.ssldecoder-mode-btn:focus-visible,
+.challenge-type-btn:focus-visible,
+.copy-btn-small:focus-visible,
+.history-source-btn:focus-visible,
+.freessl-hamburger-btn:focus-visible,
+.btn-mode:focus-visible,
+.tab-select:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.skip-link:focus-visible {
+    outline: 3px solid var(--color-teal-700);
+    outline-offset: 2px;
+}
+
+/* ================= 2. Form controls đồng nhất ================= */
+input[type="text"], input[type="search"], input[type="email"], input[type="url"],
+input[type="password"], input[type="number"], input[type="tel"],
+select, textarea,
+.dns-input, .search-input, .freessl-input, .bulk-input {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--ui-text);
+    background: #ffffff;
+    border: 1.5px solid var(--ui-line-strong);
+    border-radius: var(--c-radius-md);
+    min-height: var(--c-input-height);
+    padding: 10px 14px;
+    width: 100%;
+}
+textarea { min-height: 120px; line-height: 1.55; resize: vertical; }
+select { cursor: pointer; }
+
+input::placeholder, textarea::placeholder,
+.dns-input::placeholder, .search-input::placeholder,
+.freessl-input::placeholder, .bulk-input::placeholder {
+    color: var(--color-ink-500);
+    opacity: 1;
+}
+
+input:hover, select:hover, textarea:hover,
+.dns-input:hover, .search-input:hover, .freessl-input:hover, .bulk-input:hover {
+    border-color: var(--color-ink-400);
+}
+input:focus, select:focus, textarea:focus,
+.dns-input:focus, .search-input:focus, .freessl-input:focus, .bulk-input:focus {
+    outline: none;
+    border-color: var(--color-teal-700);
+    box-shadow: 0 0 0 3px var(--c-focus-ring);
+}
+input:disabled, select:disabled, textarea:disabled,
+.dns-input:disabled, .search-input:disabled {
+    background: #f1f5f9;
+    color: var(--color-ink-400);
+    cursor: not-allowed;
+}
+input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--color-teal-700);
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+/* Label: sentence-case, không tracked-caps (ghi đè rule uppercase cũ) */
+.challenge-field label, .cert-label, .field-label {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--color-ink-700);
+}
+.required-star { color: var(--c-danger); }
+
+/* Chip chọn loại record: giữ hình pill, chữ đậm đủ tương phản */
+.record-types label { min-height: 40px; color: var(--color-ink-700); }
+
+/* ================= 3. Điều khiển phụ (segmented / nhỏ) ================= */
+/* Nút chuyển chế độ xem DNS: pill, trạng thái active nền teal đặc chữ trắng */
+.dns-view-switch {
+    display: inline-flex;
+    gap: 4px;
+    padding: 4px;
+    background: #eef3f7;
+    border: 1px solid var(--ui-line);
+    border-radius: 999px;
+}
+.dns-view-btn {
+    min-height: 36px;
+    padding: 7px 16px;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--color-ink-700);
+    font-family: var(--font-sans);
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.dns-view-btn:hover { color: var(--color-teal-700); background: #ffffff; }
+.dns-view-btn.active { background: var(--color-teal-700); color: #ffffff; box-shadow: 0 2px 8px rgba(0, 102, 102, 0.25); }
+
+/* SSL Decoder mode + history source: nút viền, active nền teal đặc */
+.ssldecoder-mode-btn, .history-source-btn {
+    min-height: 44px;
+    padding: 10px 16px;
+    border: 1.5px solid var(--ui-line-strong);
+    border-radius: var(--c-radius-md);
+    background: #ffffff;
+    color: var(--color-ink-700);
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.ssldecoder-mode-btn .icon svg, .history-source-btn .icon svg { width: 17px; height: 17px; }
+.ssldecoder-mode-btn:hover, .history-source-btn:hover { border-color: var(--ui-accent); color: var(--color-teal-700); background: var(--ui-accent-soft); }
+.ssldecoder-mode-btn.active, .history-source-btn.active { background: var(--color-teal-700); border-color: var(--color-teal-700); color: #ffffff; }
+.history-source-btn.is-error { border-color: var(--c-danger); color: var(--c-danger); background: var(--c-danger-soft); }
+.history-source-btn.is-error.active { background: var(--c-danger); border-color: var(--c-danger); color: #ffffff; }
+
+/* Chọn provider / challenge FreeSSL: thẻ chọn, trạng thái selected rõ bằng
+   viền teal 2px + nền tint + chữ teal đậm (không dùng xanh lá/xanh dương lạ) */
+.challenge-type-btn {
+    min-height: 64px;
+    padding: 12px 14px;
+    border: 1.5px solid var(--ui-line-strong);
+    border-radius: var(--c-radius-lg);
+    background: #ffffff;
+    color: var(--color-ink-700);
+    font-family: var(--font-sans);
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.challenge-type-btn:hover { border-color: var(--ui-accent); color: var(--color-teal-700); }
+.challenge-type-btn.selected {
+    border: 2px solid var(--color-teal-700);
+    background: var(--ui-accent-soft);
+    color: var(--color-teal-700);
+    font-weight: 700;
+}
+
+/* Nút copy nhỏ: viền rõ, chữ teal đậm thay vì xám nhạt */
+.copy-btn-small {
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1.5px solid var(--ui-line-strong);
+    border-radius: var(--c-radius-sm);
+    background: #ffffff;
+    color: var(--color-teal-700);
+    font-family: var(--font-sans);
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.copy-btn-small .icon svg { width: 15px; height: 15px; }
+.copy-btn-small:hover { border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--c-teal-deep); }
+
+/* Nút mở danh sách SSL đã cấp: nền ink đậm, chữ trắng */
+.freessl-hamburger-btn {
+    min-height: var(--c-btn-height);
+    padding: 10px 16px;
+    border: 1.5px solid var(--color-ink-900);
+    border-radius: var(--c-radius-md);
+    background: var(--color-ink-900);
+    color: #ffffff;
+    font-family: var(--font-sans);
+    font-size: 0.92rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.freessl-hamburger-btn:hover { background: var(--color-ink-700); border-color: var(--color-ink-700); color: #ffffff; }
+
+/* Nút chọn chế độ AI (nếu dùng): active teal đặc thay vì #0ea5a4 nhạt */
+.btn-mode {
+    min-height: 40px;
+    border: 1.5px solid var(--ui-line-strong);
+    color: var(--color-ink-700);
+    font-weight: 700;
+    border-radius: var(--c-radius-sm);
+}
+.btn-mode.active { background: var(--color-teal-700); border-color: var(--color-teal-700); color: #ffffff; }
+
+/* ================= 4. Navigation: sidebar trái (desktop) ================= */
+/* Quyết hướng: sidebar trái cố định, nền trắng đặc, không card nổi, không
+   gradient — đúng dáng dashboard tool kỹ thuật. Mobile ≤980px gom gọn bằng
+   <select> native (#tabSelect, JS đã đồng bộ 2 chiều qua switchTab). */
+.container { background: var(--ui-bg); }
+
+.tab-nav {
+    width: 264px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 20px 12px 16px;
+    gap: 4px;
+    background: #ffffff;
+    border-right: 1px solid var(--ui-line);
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+.brand { padding: 2px 8px 12px; }
+.brand-mark { border-radius: var(--c-radius-md); background: var(--color-teal-700); }
+.brand-name { letter-spacing: -0.01em; }
+.brand-rule { margin: 0 8px 4px; }
+
+.nav-group-header {
+    padding: 18px 12px 6px;
+    margin-top: 4px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--color-ink-500);
+}
+.nav-divider { height: 1px; background: var(--ui-line); margin: 10px 12px; }
+
+.tab-nav .tab-btn {
+    position: relative;
+    align-self: stretch;
+    width: auto;
+    min-height: 46px;
+    margin: 0;
+    padding: 10px 12px;
+    gap: 10px;
+    border: 1.5px solid transparent;
+    border-radius: var(--c-radius-md);
+    background: transparent;
+    color: var(--color-ink-700);
+    font-family: var(--font-sans);
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+    box-shadow: none;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+/* Bỏ vạch gradient cũ (::before) — trạng thái active dùng nền tint +
+   vạch teal đặc ở mép trái bằng box-shadow inset, không gradient. */
+.tab-nav .tab-btn::before { content: none; }
+.tab-nav .tab-btn:hover {
+    background: #eef4f7;
+    border-color: transparent;
+    color: var(--ui-text);
+    transform: none;
+    box-shadow: none;
+}
+.tab-nav .tab-btn.active,
+.tab-nav .tab-btn[aria-selected="true"] {
+    background: var(--ui-accent-soft);
+    border-color: #bfe3e3;
+    color: var(--c-teal-deep);
+    font-weight: 700;
+    box-shadow: inset 3px 0 0 var(--color-teal-700);
+}
+.tab-nav .tab-btn .icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex-shrink: 0; }
+.tab-nav .tab-btn .icon svg { width: 20px; height: 20px; }
+.tab-nav .tab-btn.active .icon { color: var(--color-teal-700); }
+
+/* Skip link: chỉ hiện khi focus bàn phím */
+.skip-link {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 100;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 10px 16px;
+    background: var(--color-teal-700);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.95rem;
+    border-radius: var(--c-radius-md);
+    text-decoration: none;
+}
+.skip-link:focus { top: 12px; }
+
+/* Bộ chọn tab mobile: control đầy đủ 48px, viền rõ, chữ đậm */
+.tab-nav .tab-select {
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--ui-text);
+    background: #ffffff;
+    border: 1.5px solid var(--ui-line-strong);
+    border-radius: var(--c-radius-md);
+}
+
+/* ================= 5. Mobile: tap target + gom gọn ================= */
+@media (max-width: 980px) {
+    .tab-nav {
+        width: 100%;
+        padding: 14px 12px;
+        gap: 10px;
+        border-right: none;
+        border-bottom: 1px solid var(--ui-line);
+        border-radius: 0;
+        box-shadow: none;
+    }
+    .brand { padding: 0 4px 2px; }
+    .brand-rule { margin: 0 4px 2px; }
+    .btn { min-height: var(--c-btn-height); }
+    .btn-compact, .copy-btn-small, .dns-view-btn,
+    .ssldecoder-mode-btn, .history-source-btn { min-height: 44px; }
+    .dns-view-btn { padding: 10px 16px; }
+    .copy-btn-small { padding: 10px 12px; }
+    .challenge-type-btn { min-height: 64px; }
+    .tab-select { min-height: 48px; font-size: 1rem; }
+    input, select, textarea { font-size: 16px; }
+}
+@media (max-width: 480px) {
+    .btn { white-space: normal; }
+    .brand-tag { font-size: 0.75rem; }
+    .dns-actions { width: 100%; }
+    .dns-actions .btn { flex: 1 1 auto; }
+}
+
+/* ================= 6. Giảm chuyển động ================= */
+@media (prefers-reduced-motion: reduce) {
+    .btn, .tab-btn, .dns-view-btn, .ssldecoder-mode-btn,
+    .challenge-type-btn, .copy-btn-small, .history-source-btn,
+    .freessl-hamburger-btn, .btn-mode {
+        transition: none;
+    }
+}

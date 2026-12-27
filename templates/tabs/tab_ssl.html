@@ -1,0 +1,114 @@
+<div aria-labelledby="tabbtn-ssl" class="tab-content" hidden="" id="tab-ssl" role="tabpanel">
+<div class="ssl-header">
+<h2><span class="icon" data-lucide="lock"></span> SSL Certificate Bundle Tool</h2>
+</div>
+<div class="ssl-shell">
+<div class="ssl-choice-grid" id="sslModeChooser">
+<button class="ssl-choice-card" onclick="setSSLInputMode('zip')" type="button">
+<div class="ssl-choice-icon"><span class="icon" data-lucide="upload"></span></div>
+<div class="ssl-choice-title">Upload ZIP</div>
+</button>
+<button class="ssl-choice-card" onclick="setSSLInputMode('folder')" type="button">
+<div class="ssl-choice-icon"><span class="icon" data-lucide="folder-plus"></span></div>
+<div class="ssl-choice-title">Scan Folder</div>
+</button>
+<button class="ssl-choice-card" onclick="setSSLInputMode('paste')" type="button">
+<div class="ssl-choice-icon"><span class="icon" data-lucide="clipboard"></span></div>
+<div class="ssl-choice-title">Paste SSL Content</div>
+</button>
+</div>
+<div class="ssl-mode-panel is-hidden" id="sslModePanel">
+<div class="ssl-mode-toolbar">
+<div class="ssl-mode-pill" id="sslModeLabel">Chọn phương thức nhập</div>
+<button class="btn btn-secondary btn-compact" onclick="resetSSLInputMode()" type="button"><span class="icon" data-lucide="undo-2"></span> Chọn lại phương thức</button>
+</div>
+<div class="ssl-mode-section is-hidden-mode" id="sslZipSection">
+<div class="ssl-mode-card ssl-upload-card">
+<h3>
+<span><span class="icon" data-lucide="folder-plus"></span> Upload ZIP</span>
+<span class="ssl-detect-chip muted">ZIP only</span>
+</h3>
+<div class="upload-area" id="uploadArea">
+<div class="upload-icon"><span class="icon" data-lucide="folder-plus"></span></div>
+<p><strong>Kéo thả file ZIP vào đây</strong></p>
+<p class="text-muted mt-10">hoặc</p>
+<button class="btn btn-primary mt-10" onclick="document.getElementById('fileInput').click()" type="button">
+                                    Chọn file ZIP
+                                </button>
+<input accept=".zip" class="is-hidden" id="fileInput" type="file"/>
+</div>
+</div>
+</div>
+<div class="ssl-mode-section is-hidden-mode" id="sslFolderSection">
+<div class="ssl-mode-card ssl-upload-card">
+<h3>
+<span><span class="icon" data-lucide="folder"></span> Scan Folder</span>
+<span class="ssl-detect-chip muted">Directory</span>
+</h3>
+<div class="upload-area" id="folderUploadArea">
+<div class="upload-icon"><span class="icon" data-lucide="folder"></span></div>
+<p><strong>Chọn thư mục chứa SSL files</strong></p>
+<p class="text-muted mt-10">hoặc</p>
+<button class="btn btn-primary mt-10" onclick="document.getElementById('folderInput').click()" type="button">
+                                    Chọn thư mục
+                                </button>
+<input class="is-hidden" directory="" id="folderInput" multiple="" type="file" webkitdirectory=""/>
+</div>
+</div>
+</div>
+<div class="ssl-mode-section is-hidden-mode" id="sslPasteSection">
+<div class="ssl-mode-card">
+<h3>
+<span><span class="icon" data-lucide="edit-3"></span> Paste SSL Content</span>
+<span class="ssl-detect-chip">Auto detect PEM</span>
+</h3>
+<textarea class="ssl-paste-input" id="sslPasteInput" placeholder="Private Key:\n-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n\nCert:\n-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n\nCA Bundle:\n-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"></textarea>
+<div class="ssl-detect-summary" id="sslPasteSummary"></div>
+</div>
+</div>
+</div>
+</div>
+<div class="message" id="sslMessage"></div>
+<div class="ssl-quick-float is-hidden" id="sslQuickFloat">
+<button class="btn btn-secondary" onclick="openSslQuickPopupByMode()" type="button"><span class="icon" data-lucide="folder-open"></span> Hiển thị SSL</button>
+</div>
+<div class="ssl-result-area" id="sslResultArea">
+<div class="result-box">
+<h3>
+                        Certificate Bundle
+                        <div class="btn-group">
+<button class="btn btn-secondary" onclick="copySslBundlePart('cert')"><span class="icon" data-lucide="file"></span> Copy Cert</button>
+<button class="btn btn-secondary" onclick="copySslBundlePart('bundle')"><span class="icon" data-lucide="files"></span> Copy Bundle</button>
+<button class="btn btn-success" onclick="copySslBundlePart('all')"><span class="icon" data-lucide="clipboard"></span> Copy All</button>
+<button class="btn btn-info" onclick="downloadBundle()"><span class="icon" data-lucide="download"></span> Download</button>
+</div>
+</h3>
+<textarea id="bundleOutput" readonly=""></textarea>
+</div>
+<div class="result-box">
+<h3><span class="icon" data-lucide="key"></span> Private Key (Optional)</h3>
+<textarea id="privateKeyInput" placeholder="-----BEGIN PRIVATE KEY-----
+...
+-----END PRIVATE KEY-----"></textarea>
+<div class="mt-12">
+<button class="btn btn-primary" disabled="" id="generateBtn" onclick="generatePemAndPfx()">
+                            <span class="icon" data-lucide="wrench"></span> Generate PEM, PFX &amp; ZIP Package
+                        </button>
+</div>
+</div>
+<div id="additionalResults"></div>
+</div>
+<div class="ssl-quick-backdrop is-hidden" id="sslQuickBackdrop" role="dialog" aria-modal="true" aria-labelledby="sslQuickTitle">
+<div class="ssl-quick-modal">
+<div class="ssl-quick-head">
+<div>
+<div class="ssl-quick-title" id="sslQuickTitle">Chọn SSL</div>
+<div class="ssl-quick-subtitle" id="sslQuickSubtitle"></div>
+</div>
+<button class="ssl-quick-close" onclick="closeSslQuickPopup()" type="button" aria-label="Đóng"><span class="icon" data-lucide="x"></span></button>
+</div>
+<input class="ssl-quick-search" id="sslQuickSearch" type="text" placeholder="Tìm kiếm theo từ khoá..." oninput="renderSslQuickList()" autocomplete="off"/>
+<div class="ssl-quick-list" id="sslQuickList"></div>
+</div>
+</div>
+</div>

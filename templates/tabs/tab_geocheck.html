@@ -1,0 +1,59 @@
+<div aria-labelledby="tabbtn-geocheck" class="tab-content" hidden="" id="tab-geocheck" role="tabpanel">
+<div class="hostcheck-header">
+<h2><span class="icon" data-lucide="globe"></span> Chặn quốc tế</h2>
+</div>
+<div class="search-box">
+<div class="search-row">
+<input class="search-input" id="geoInput" onkeypress="if(event.key==='Enter')checkGeo()" placeholder="Nhập tên miền (vd: maybomnuocdailoan.com)" type="text"/>
+<button class="btn btn-primary" id="checkGeoBtn" onclick="checkGeo()" aria-label="Kiểm tra chặn quốc tế"><span class="icon" data-lucide="globe"></span> Kiểm tra</button>
+</div>
+</div>
+<div class="loading" id="geoLoading">
+<div class="spinner"></div>
+<p>Đang kiểm tra từ ~20 vị trí quốc tế, chờ tối đa ~45 giây...</p>
+</div>
+<div class="message" id="geoMessage"></div>
+<div class="results-container" id="geoResults">
+<div class="host-info-grid" style="margin-bottom:12px">
+<div class="host-info-card full">
+<div class="card-title">Kết luận</div>
+<div class="card-value" id="geoVerdict">-</div>
+<div class="card-sub" id="geoVerdictReason">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">Vị trí đã trả lời</div>
+<div class="card-value mono highlight" id="geoCountAnswered">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">Truy cập được</div>
+<div class="card-value mono" id="geoCountOk">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">Bị chặn (401/403/429)</div>
+<div class="card-value mono" id="geoCountBlocked">-</div>
+</div>
+<div class="host-info-card">
+<div class="card-title">Lỗi / chưa trả lời</div>
+<div class="card-value mono" id="geoCountError">-</div>
+</div>
+<div class="host-info-card full">
+<div class="card-title">Kiểm tra trực tiếp từ máy chủ này (IP ngoài VN, HTTPS)</div>
+<div class="card-value mono" id="geoControl">-</div>
+<div class="card-sub" id="geoControlSub">-</div>
+</div>
+</div>
+<div style="overflow-x:auto">
+<div class="bulk-table">
+<div class="bulk-table-head" style="grid-template-columns:minmax(150px,1.2fr) minmax(120px,1fr) minmax(130px,1fr) minmax(80px,0.6fr) minmax(80px,0.6fr) minmax(110px,0.8fr)">
+<div>Vị trí</div>
+<div>Quốc gia</div>
+<div>IP</div>
+<div>Mã HTTP</div>
+<div>Thời gian</div>
+<div>Kết quả</div>
+</div>
+<div id="geoResultsTable"></div>
+</div>
+</div>
+</div>
+</div>
